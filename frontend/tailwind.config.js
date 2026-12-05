@@ -1,0 +1,24 @@
+module.exports={
+  content:['./app/**/*.{ts,tsx}','./components/**/*.{ts,tsx}'],
+  theme:{
+    extend:{
+      colors:{
+        primary:{DEFAULT:'#2563eb',dark:'#1d4ed8',light:'#dbeafe'},
+        success:{DEFAULT:'#16a34a',light:'#dcfce7'},
+        warning:{DEFAULT:'#d97706',light:'#fef3c7'},
+        danger:{DEFAULT:'#dc2626',light:'#fee2e2'},
+        neutral:{DEFAULT:'#374151',light:'#f3f4f6'}
+      },
+      fontSize:{
+        'h1':['2rem',{lineHeight:'2.5rem'}],
+        'h2':['1.5rem',{lineHeight:'2rem'}],
+        'h3':['1.25rem',{lineHeight:'1.75rem'}],
+        'body':['1rem',{lineHeight:'1.5rem'}],
+        'small':['0.875rem',{lineHeight:'1.25rem'}]
+      },
+      spacing:{card:'1.5rem',section:'2rem'},
+      borderRadius:{card:'0.5rem'}
+    }
+  },
+  plugins:[]
+}
