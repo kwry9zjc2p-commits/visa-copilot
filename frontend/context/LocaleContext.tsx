@@ -7,14 +7,18 @@ const STORAGE_KEY="vc_locale";
 export function LocaleProvider({children}:{children:ReactNode}){
   const [locale,setLocaleState]=useState<Locale>(defaultLocale);
   useEffect(()=>{
-    const stored=typeof window!=="undefined"?window.localStorage.getItem(STORAGE_KEY):null;
-    if(stored && locales.includes(stored as Locale)){
-      setLocaleState(stored as Locale);
-    }
+    try {
+      const stored=window.localStorage.getItem(STORAGE_KEY);
+      if(stored && locales.includes(stored as Locale)) setLocaleState(stored as Locale);
+    } catch { /* Le choix par défaut reste utilisable si le stockage est désactivé. */ }
   },[]);
+  useEffect(()=>{
+    document.documentElement.lang=locale;
+    document.documentElement.dir=getDir(locale);
+  },[locale]);
   const setLocale=(l:Locale)=>{
     setLocaleState(l);
-    if(typeof window!=="undefined") window.localStorage.setItem(STORAGE_KEY,l);
+    try { window.localStorage.setItem(STORAGE_KEY,l); } catch { /* Le changement reste actif pour cette session. */ }
   };
   const value={locale,setLocale,t:(key:string)=>translate(locale,key),dir:getDir(locale)};
   return(<LocaleContext.Provider value={value}>

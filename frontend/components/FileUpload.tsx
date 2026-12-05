@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { authedFetch } from "../lib/auth";
 import { API_URL } from "../lib/api";
 import { useToast } from "../context/ToastContext";
+import { useLocale } from "../context/LocaleContext";
 
 type AnalysisField = {
   field: string;
@@ -17,12 +18,12 @@ type AnalysisResult = {
   disclaimer: string;
 };
 
-function responseDetail(response: Response, payload: unknown): string {
+function responseDetail(response: Response, payload: unknown, fallback: string): string {
   if (payload && typeof payload === "object" && "detail" in payload) {
     const detail = (payload as { detail?: unknown }).detail;
     if (typeof detail === "string") return detail;
   }
-  return `La requête a échoué (HTTP ${response.status}).`;
+  return `${fallback} (HTTP ${response.status}).`;
 }
 
 export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => void }) {
@@ -35,23 +36,24 @@ export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => voi
   const [analyzing, setAnalyzing] = useState(false);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
   const { showToast } = useToast();
+  const { t } = useLocale();
   const accept = ".pdf,.jpg,.jpeg,.png";
   const maxSize = 10 * 1024 * 1024;
 
   function validate(candidate: File) {
     const extension = `.${candidate.name.split(".").pop()?.toLowerCase()}`;
     if (!accept.split(",").includes(extension)) {
-      setError("Format non accepté. Utilisez PDF, JPG ou PNG.");
+      setError(t("upload.error.format"));
       setFile(null);
       return false;
     }
     if (candidate.size === 0) {
-      setError("Le fichier est vide.");
+      setError(t("upload.empty"));
       setFile(null);
       return false;
     }
     if (candidate.size > maxSize) {
-      setError("Fichier trop volumineux (maximum 10 Mo).");
+      setError(t("upload.error.size"));
       setFile(null);
       return false;
     }
@@ -88,9 +90,9 @@ export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => voi
       if (xhr.status < 200 || xhr.status >= 300) {
         try {
           const payload = JSON.parse(xhr.responseText);
-          setError(typeof payload.detail === "string" ? payload.detail : "Échec de l’import.");
+          setError(typeof payload.detail === "string" ? payload.detail : t("upload.fail"));
         } catch {
-          setError("Échec de l’import. Vérifiez le fichier puis réessayez.");
+          setError(t("upload.error.import"));
         }
         xhrRef.current = null;
         return;
@@ -98,19 +100,19 @@ export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => voi
 
       try {
         const document = JSON.parse(xhr.responseText) as { id?: string };
-        if (!document.id) throw new Error("Réponse invalide du serveur.");
+        if (!document.id) throw new Error(t("upload.error.import"));
         onUploaded?.(document.id);
         setFile(null);
-        showToast("Document importé", "success");
+        showToast(t("upload.success"), "success");
         setAnalyzing(true);
 
         const response = await authedFetch(`${API_URL}/api/documents/analyze/${document.id}`, { method: "POST" });
         const payload = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(responseDetail(response, payload));
+        if (!response.ok) throw new Error(responseDetail(response, payload, t("upload.fail")));
         setAnalysis(payload as AnalysisResult);
       } catch (caught) {
-        const message = caught instanceof Error ? caught.message : "L’analyse n’a pas pu être effectuée.";
-        setError(`Le fichier a été importé, mais l’analyse a échoué : ${message}`);
+        const message = caught instanceof Error ? caught.message : t("upload.fail");
+        setError(`${t("upload.error.analysis")} ${message}`);
       } finally {
         setAnalyzing(false);
         xhrRef.current = null;
@@ -119,7 +121,7 @@ export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => voi
 
     xhr.onerror = () => {
       setUploading(false);
-      setError("Erreur réseau pendant l’import. Vérifiez la connexion puis réessayez.");
+      setError(t("upload.error.network"));
       xhrRef.current = null;
     };
     xhr.onabort = () => {
@@ -139,40 +141,41 @@ export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => voi
 
   return (
     <section className="card space-y-4" aria-labelledby="upload-title">
-      <h2 id="upload-title" className="text-xl font-bold">Déposer un document</h2>
-      <div className="alert-warning text-sm" role="note">
-        Les fichiers sont envoyés au backend et peuvent être stockés sur son serveur. N’utilisez que des documents fictifs tant que le stockage sécurisé, la durée de conservation et la suppression n’ont pas été vérifiés.
+      <h2 id="upload-title" className="text-xl font-bold">{t("upload.title")}</h2>
+      <div className="alert-warning text-sm leading-relaxed" role="note">
+        {t("upload.storage.warning")}
       </div>
       <div
         onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
         onDragLeave={() => setDragOver(false)}
         onDrop={handleDrop}
-        className={`rounded border-2 border-dashed p-6 text-center ${dragOver ? "border-primary bg-primary-light" : "border-gray-300"}`}
+        className={`rounded-xl border-2 border-dashed p-6 text-center transition-colors ${dragOver ? "border-primary bg-primary-light" : "border-slate-300 bg-slate-50"}`}
       >
-        <p>Glissez-déposez un fichier ici ou choisissez-le :</p>
-        <label htmlFor="document-file" className="sr-only">Choisir un document à importer</label>
+        <p>{t("upload.drop")}</p>
         <input
           id="document-file"
           type="file"
           accept={accept}
           aria-describedby="file-help"
+          aria-label={t("upload.choose")}
           onChange={(event) => {
             const candidate = event.target.files?.[0];
             if (candidate && validate(candidate)) setFile(candidate);
           }}
-          className="mt-2"
+          className="peer sr-only"
         />
-        <p id="file-help" className="mt-2 text-xs text-gray-500">Formats acceptés : PDF, JPG, PNG — maximum 10 Mo</p>
+        <label htmlFor="document-file" className="btn-secondary mt-3 cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500">{t("upload.choose")}</label>
+        <p id="file-help" className="mt-3 text-xs text-slate-500">{t("upload.formats")}</p>
       </div>
 
       {file && (
         <div className="space-y-2">
           <p className="text-sm">{file.name} ({(file.size / 1024 / 1024).toFixed(2)} Mo)</p>
           {uploading && (
-            <div>
+            <div aria-live="polite">
               <div
                 role="progressbar"
-                aria-label="Progression de l’import"
+                aria-label={t("upload.progress")}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={progress}
@@ -180,24 +183,24 @@ export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => voi
               >
                 <div className="h-2 rounded bg-primary" style={{ width: `${progress}%` }} />
               </div>
-              <button type="button" onClick={handleCancel} className="btn-secondary mt-2">Annuler</button>
+              <button type="button" onClick={handleCancel} className="btn-secondary mt-2">{t("upload.cancel")}</button>
             </div>
           )}
-          {!uploading && <button type="button" onClick={handleUpload} disabled={analyzing} className="btn-primary">Importer</button>}
+          {!uploading && <button type="button" onClick={handleUpload} disabled={analyzing} className="btn-primary">{t("upload.import")}</button>}
         </div>
       )}
 
-      {analyzing && <p role="status" aria-live="polite" className="text-sm text-gray-600">Analyse en cours...</p>}
+      {analyzing && <p role="status" aria-live="polite" className="text-sm text-slate-600">{t("upload.analyzing")}</p>}
       {analysis && (
         <div className="space-y-2" aria-live="polite">
-          <h3 className="font-semibold">Résultats à vérifier</h3>
+          <h3 className="font-semibold">{t("upload.results")}</h3>
           {analysis.fields.map((field, index) => (
-            <div key={`${field.field}-${index}`} className="rounded border p-2 text-sm">
-              <span className="font-medium">{field.field} :</span> {field.value ?? "Non lu"}
-              {field.needs_review && <span className="ml-2 text-xs text-warning">À vérifier</span>}
+            <div key={`${field.field}-${index}`} className="rounded-xl border border-slate-200 p-3 text-sm">
+              <span className="font-medium">{field.field} :</span> {field.value ?? t("upload.notRead")}
+              {field.needs_review && <span className="ms-2 text-xs font-medium text-warning">{t("upload.review")}</span>}
             </div>
           ))}
-          {analysis.unread_fields.length > 0 && <p className="text-sm text-warning">Champs non lus : {analysis.unread_fields.join(", ")}</p>}
+          {analysis.unread_fields.length > 0 && <p className="text-sm text-warning">{t("upload.unread")} {analysis.unread_fields.join(", ")}</p>}
           <p className="text-xs text-gray-500">{analysis.disclaimer}</p>
         </div>
       )}

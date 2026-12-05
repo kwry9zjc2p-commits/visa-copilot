@@ -21,17 +21,23 @@ describe("i18n",()=>{
     render(<LocaleProvider><TestComponent/></LocaleProvider>);
     expect(screen.getByTestId("dir")).toHaveTextContent("ltr");
     expect(screen.getByTestId("title")).toHaveTextContent("Préparez votre dossier");
+    expect(document.documentElement.lang).toBe("fr");
+    expect(document.documentElement.dir).toBe("ltr");
   });
   it("switches to Arabic RTL and persists",()=>{
     render(<LocaleProvider><TestComponent/></LocaleProvider>);
     act(()=>{screen.getByText("AR").click();});
     expect(screen.getByTestId("dir")).toHaveTextContent("rtl");
+    expect(document.documentElement.lang).toBe("ar");
+    expect(document.documentElement.dir).toBe("rtl");
     expect(window.localStorage.getItem("vc_locale")).toBe("ar");
   });
   it("switches to English LTR and persists",()=>{
     render(<LocaleProvider><TestComponent/></LocaleProvider>);
     act(()=>{screen.getByText("EN").click();});
     expect(screen.getByTestId("dir")).toHaveTextContent("ltr");
+    expect(document.documentElement.lang).toBe("en");
+    expect(document.documentElement.dir).toBe("ltr");
     expect(window.localStorage.getItem("vc_locale")).toBe("en");
   });
   it("restores persisted locale on reload",()=>{
