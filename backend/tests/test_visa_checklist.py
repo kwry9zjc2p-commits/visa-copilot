@@ -17,10 +17,17 @@ def setup_db():
 def client():
     return TestClient(app)
 
-def create_app(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+def create_app(client,email="a@b.com"):
+    client.post("/api/auth/register",json={"email":email,"password":"Pass1234"})
     res=client.post("/api/visas/",json={"nationality":"Tunisian","destination":"France","visa_type":"short_stay","purpose":"tourism"})
     return res.json()["id"]
+
+def test_create_application_persists_duration_and_residence(client):
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    response=client.post("/api/visas/",json={"nationality":"Tunisian","destination":"France","visa_type":"short_stay","purpose":"tourism","duration":"15 days","residence_country":"Tunisia"})
+    assert response.status_code==200
+    assert response.json()["duration"]=="15 days"
+    assert response.json()["residence_country"]=="Tunisia"
 
 def test_checklist_unsupported_combination(client):
     app_id=create_app(client)

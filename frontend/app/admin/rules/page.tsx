@@ -1,10 +1,10 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
-import { authedFetch } from "../../lib/auth";
-import { API_URL } from "../../lib/api";
-import { useToast } from "../../context/ToastContext";
-import { useLocale } from "../../context/LocaleContext";
-import { Loader } from "../../components/Loader";
+import { authedFetch } from "../../../lib/auth";
+import { API_URL } from "../../../lib/api";
+import { useToast } from "../../../context/ToastContext";
+import { useLocale } from "../../../context/LocaleContext";
+import { Loader } from "../../../components/Loader";
 type Source={id:number;title:string;url:string;country:string;organization:string;content_type:string;consulted_at:string;verification_status:string};
 type Requirement={id:number;label:string;source_id:number;country:string;visa_type:string;valid_from:string;valid_until:string|null;version:number;active:boolean};
 export default function AdminRules(){

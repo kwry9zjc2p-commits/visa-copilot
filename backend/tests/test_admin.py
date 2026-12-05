@@ -39,7 +39,8 @@ def test_admin_list_applications(client):
 
 def test_admin_toggle_admin(client):
     make_admin(client)
-    client.post("/api/auth/register",json={"email":"user@b.com","password":"Pass1234"})
+    with TestClient(app) as target_client:
+        target_client.post("/api/auth/register",json={"email":"user@b.com","password":"Pass1234"})
     db=SessionLocal()
     u=db.query(User).filter(User.email=="user@b.com").first()
     uid=u.id

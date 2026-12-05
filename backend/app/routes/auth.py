@@ -17,7 +17,8 @@ class MFAVerify(BaseModel):
     email:str
     code:str
 def set_cookies(response:Response,access:str,refresh:str):
-    secure=os.getenv("ENV","dev")=="prod"
+    environment=os.getenv("ENV","dev").strip().lower()
+    secure=environment not in {"dev","development","test","local"}
     response.set_cookie(key="vc_token",value=access,httponly=True,secure=secure,samesite="lax",max_age=60*15)
     response.set_cookie(key="vc_refresh",value=refresh,httponly=True,secure=secure,samesite="lax",max_age=60*60*24*7,path="/api/auth")
 def validate_password(p:str):
@@ -35,7 +36,7 @@ def register(user:UserCreate,response:Response,db:Session=Depends(get_db)):
     set_cookies(response,access,refresh)
     return {"message":"registered"}
 @router.post("/login")
-def login(form:OAuth2PasswordRequestForm=Depends(),response:Response=Depends(Response),db:Session=Depends(get_db)):
+def login(response:Response,form:OAuth2PasswordRequestForm=Depends(),db:Session=Depends(get_db)):
     u=db.query(User).filter(User.email==form.username).first()
     if not u or not verify_password(form.password,u.hashed_password): raise HTTPException(401,"Invalid credentials")
     if u.mfa_enabled:

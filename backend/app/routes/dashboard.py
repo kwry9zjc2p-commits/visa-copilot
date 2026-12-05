@@ -40,4 +40,4 @@ def get_dashboard(application_id:int,db:Session=Depends(get_db),user:User=Depend
     timeline=[{"label":i.label,"status":i.status,"due_date":str(i.due_date) if i.due_date else None,"confirmed_by_user":i.confirmed_by_user} for i in items]
     remaining=[i.label for i in items if i.status!="ready"]
     important_dates=[{"label":i.label,"date":str(i.due_date)} for i in items if i.due_date]
-    return {"application_id":application_id,"timeline":timeline,"remaining_tasks":remaining,"important_dates":important_dates,"disclaimer":"Statuts saisis ou confirmés par l'utilisateur. Aucun statut consulataire n'est affiché sans intégration officielle et autorisée."}
+    return {"application_id":application_id,"timeline":timeline,"remaining_tasks":remaining,"important_dates":important_dates,"disclaimer":"Statuts saisis ou confirmés par l'utilisateur. Aucun statut consulaire n'est affiché sans intégration officielle et autorisée."}

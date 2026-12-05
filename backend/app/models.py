@@ -18,6 +18,8 @@ class VisaApplication(Base):
     destination=Column(String,nullable=False)
     visa_type=Column(String,nullable=False)
     purpose=Column(String,nullable=False)
+    duration=Column(String,nullable=True)
+    residence_country=Column(String,nullable=True)
     status=Column(String,default="draft")
     created_at=Column(DateTime(timezone=True),server_default=func.now())
 class Document(Base):
@@ -116,3 +118,25 @@ class ShareAuditLog(Base):
     actor_email=Column(String,nullable=False)
     action=Column(String,nullable=False)  # view|download|revoke
     created_at=Column(DateTime(timezone=True),server_default=func.now())
+
+
+class Appointment(Base):
+    __tablename__ = "appointments"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    application_id = Column(Integer, ForeignKey("visa_applications.id"), nullable=False)
+    appointment_date = Column(DateTime(timezone=True), nullable=False)
+    reminder_date = Column(DateTime(timezone=True), nullable=True)
+    timezone = Column(String, nullable=False, default="UTC")
+    cancelled = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class NotificationConsent(Base):
+    __tablename__ = "notification_consents"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    channel = Column(String, nullable=False)
+    granted = Column(Boolean, nullable=False, default=False)
+    granted_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

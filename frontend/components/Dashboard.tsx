@@ -6,7 +6,7 @@ export function Dashboard({applicationId}:{applicationId:number}){
   const [data,setData]=useState<any>(null);
   useEffect(()=>{ authedFetch(`${API_URL}/api/dashboard/${applicationId}`).then(r=>r.json()).then(setData); },[applicationId]);
   if(!data) return null;
-  const statusColor={"pending":"bg-gray-400","uploaded":"bg-blue-500","awaiting_review":"bg-yellow-500","ready":"bg-green-600"};
+  const statusColor:Record<string,string>={"pending":"bg-gray-400","uploaded":"bg-blue-500","awaiting_review":"bg-yellow-500","ready":"bg-green-600"};
   return(<div className="space-y-4">
     <h2 className="text-xl font-bold">Suivi du dossier</h2>
     <div className="space-y-2">

@@ -8,3 +8,4 @@ test_storage/
 node_modules/
 .next/
 .env.local
+*.tsbuildinfo

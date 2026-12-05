@@ -33,6 +33,19 @@ def test_review_after_consent(client):
     assert res.status_code==200
     assert "garantit aucun résultat" in res.json()["disclaimer"]
 
+def test_consent_timestamp_is_persisted(client):
+    app_id=create_app(client)
+    res=client.post("/api/review/consent",json={"application_id":app_id,"scope":"document_sharing","granted":True})
+    assert res.status_code==200
+    from app.database import SessionLocal
+    from app.models import Consent
+    db=SessionLocal()
+    consent=db.query(Consent).filter(Consent.application_id==app_id).first()
+    assert consent is not None
+    assert consent.granted is True
+    assert consent.granted_at is not None
+    db.close()
+
 def test_review_disclaimer_no_legal_advice(client):
     app_id=create_app(client)
     client.post("/api/review/consent",json={"application_id":app_id,"scope":"document_sharing","granted":True})

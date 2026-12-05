@@ -1,97 +1,207 @@
 "use client";
-import { useState, useRef } from "react";
+
+import { useRef, useState } from "react";
 import { authedFetch } from "../lib/auth";
 import { API_URL } from "../lib/api";
 import { useToast } from "../context/ToastContext";
-export function FileUpload({onUploaded}:{onUploaded?:(docId:string)=>void}){
-  const [file,setFile]=useState<File|null>(null);
-  const [progress,setProgress]=useState(0);
-  const [uploading,setUploading]=useState(false);
-  const [dragOver,setDragOver]=useState(false);
-  const [error,setError]=useState("");
-  const [analysis,setAnalysis]=useState<any>(null);
-  const [analyzing,setAnalyzing]=useState(false);
-  const xhrRef=useRef<XMLHttpRequest|null>(null);
-  const {showToast}=useToast();
-  const ACCEPT=".pdf,.jpg,.jpeg,.png";
-  const MAX_SIZE=10*1024*1024;
-  function validate(f:File){
-    const ext="."+f.name.split(".").pop()?.toLowerCase();
-    if(!ACCEPT.split(",").includes(ext)){setError("Format non accepté. Utilisez PDF, JPG ou PNG.");return false;}
-    if(f.size>MAX_SIZE){setError("Fichier trop volumineux (max 10 Mo).");return false;}
+
+type AnalysisField = {
+  field: string;
+  value: string | null;
+  needs_review: boolean;
+};
+
+type AnalysisResult = {
+  fields: AnalysisField[];
+  unread_fields: string[];
+  disclaimer: string;
+};
+
+function responseDetail(response: Response, payload: unknown): string {
+  if (payload && typeof payload === "object" && "detail" in payload) {
+    const detail = (payload as { detail?: unknown }).detail;
+    if (typeof detail === "string") return detail;
+  }
+  return `La requête a échoué (HTTP ${response.status}).`;
+}
+
+export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [error, setError] = useState("");
+  const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const { showToast } = useToast();
+  const accept = ".pdf,.jpg,.jpeg,.png";
+  const maxSize = 10 * 1024 * 1024;
+
+  function validate(candidate: File) {
+    const extension = `.${candidate.name.split(".").pop()?.toLowerCase()}`;
+    if (!accept.split(",").includes(extension)) {
+      setError("Format non accepté. Utilisez PDF, JPG ou PNG.");
+      setFile(null);
+      return false;
+    }
+    if (candidate.size === 0) {
+      setError("Le fichier est vide.");
+      setFile(null);
+      return false;
+    }
+    if (candidate.size > maxSize) {
+      setError("Fichier trop volumineux (maximum 10 Mo).");
+      setFile(null);
+      return false;
+    }
+    setError("");
     return true;
   }
-  function handleDrop(e:React.DragEvent){
-    e.preventDefault();setDragOver(false);
-    const f=e.dataTransfer.files?.[0];
-    if(f&&validate(f)) setFile(f);
+
+  function handleDrop(event: React.DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragOver(false);
+    const candidate = event.dataTransfer.files?.[0];
+    if (candidate && validate(candidate)) setFile(candidate);
   }
-  function handleUpload(){
-    if(!file) return;
-    setUploading(true);setProgress(0);setError("");setAnalysis(null);
-    const fd=new FormData();fd.append("file",file);
-    const xhr=new XMLHttpRequest();
-    xhrRef.current=xhr;
-    xhr.open("POST",`${API_URL}/api/documents/upload`);
-    xhr.withCredentials=true;
-    xhr.upload.onprogress=(e)=>{if(e.lengthComputable) setProgress(Math.round(e.loaded/e.total*100));};
-    xhr.onload=async()=>{
+
+  function handleUpload() {
+    if (!file || uploading || analyzing) return;
+    setUploading(true);
+    setProgress(0);
+    setError("");
+    setAnalysis(null);
+
+    const formData = new FormData();
+    formData.append("file", file);
+    const xhr = new XMLHttpRequest();
+    xhrRef.current = xhr;
+    xhr.open("POST", `${API_URL}/api/documents/upload`);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) setProgress(Math.round((event.loaded / event.total) * 100));
+    };
+
+    xhr.onload = async () => {
       setUploading(false);
-      if(xhr.status===200){
-        showToast("Document importé","success");
-        const doc=JSON.parse(xhr.responseText);
-        if(onUploaded) onUploaded(doc.id);
-        // Lancer l'analyse
-        setAnalyzing(true);
-        const res=await authedFetch(`${API_URL}/api/documents/analyze/${doc.id}`,{method:"POST"});
-        setAnalyzing(false);
-        if(res.ok){setAnalysis(await res.json());}
-        else{setError("L'analyse n'a pas pu être effectuée.");}
+      if (xhr.status < 200 || xhr.status >= 300) {
+        try {
+          const payload = JSON.parse(xhr.responseText);
+          setError(typeof payload.detail === "string" ? payload.detail : "Échec de l’import.");
+        } catch {
+          setError("Échec de l’import. Vérifiez le fichier puis réessayez.");
+        }
+        xhrRef.current = null;
+        return;
+      }
+
+      try {
+        const document = JSON.parse(xhr.responseText) as { id?: string };
+        if (!document.id) throw new Error("Réponse invalide du serveur.");
+        onUploaded?.(document.id);
         setFile(null);
-      } else {
-        try{const err=JSON.parse(xhr.responseText);setError(err.detail||"Échec de l'import");}catch{setError("Échec de l'import");}
+        showToast("Document importé", "success");
+        setAnalyzing(true);
+
+        const response = await authedFetch(`${API_URL}/api/documents/analyze/${document.id}`, { method: "POST" });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(responseDetail(response, payload));
+        setAnalysis(payload as AnalysisResult);
+      } catch (caught) {
+        const message = caught instanceof Error ? caught.message : "L’analyse n’a pas pu être effectuée.";
+        setError(`Le fichier a été importé, mais l’analyse a échoué : ${message}`);
+      } finally {
+        setAnalyzing(false);
+        xhrRef.current = null;
       }
     };
-    xhr.onerror=()=>{setUploading(false);setError("Erreur réseau");};
-    xhr.send(fd);
+
+    xhr.onerror = () => {
+      setUploading(false);
+      setError("Erreur réseau pendant l’import. Vérifiez la connexion puis réessayez.");
+      xhrRef.current = null;
+    };
+    xhr.onabort = () => {
+      setUploading(false);
+      setProgress(0);
+      xhrRef.current = null;
+    };
+    xhr.send(formData);
   }
-  function handleCancel(){
-    if(xhrRef.current) xhrRef.current.abort();
-    setUploading(false);setProgress(0);setFile(null);
+
+  function handleCancel() {
+    xhrRef.current?.abort();
+    setUploading(false);
+    setProgress(0);
+    setFile(null);
   }
-  return(<div className="card space-y-4">
-    <h2 className="text-xl font-bold">Déposer un document</h2>
-    <div className="alert-warning text-sm">
-      Avant de déposer, vérifiez que vous souhaitez partager ces données sensibles. Elles ne sont pas stockées dans votre navigateur.
-    </div>
-    <div
-      onDragOver={e=>{e.preventDefault();setDragOver(true);}}
-      onDragLeave={()=>setDragOver(false)}
-      onDrop={handleDrop}
-      className={`border-2 border-dashed rounded p-6 text-center ${dragOver?"border-primary bg-primary-light":"border-gray-300"}`}
-    >
-      <p>Glissez-déposez un fichier ici ou</p>
-      <input type="file" accept={ACCEPT} onChange={e=>{const f=e.target.files?.[0];if(f&&validate(f)) setFile(f);}} className="mt-2"/>
-      <p className="text-xs text-gray-500 mt-2">Formats acceptés : PDF, JPG, PNG — Max 10 Mo</p>
-    </div>
-    {file && (<div className="space-y-2">
-      <p className="text-sm">{file.name} ({(file.size/1024/1024).toFixed(2)} Mo)</p>
-      {uploading && (<div>
-        <div className="w-full bg-gray-200 rounded h-2"><div className="bg-primary h-2 rounded" style={{width:`${progress}%`}}></div></div>
-        <button onClick={handleCancel} className="btn-secondary mt-2">Annuler</button>
-      </div>)}
-      {!uploading && <button onClick={handleUpload} className="btn-primary">Importer</button>}
-    </div>)}
-    {analyzing && <p className="text-sm text-gray-600">Analyse en cours...</p>}
-    {analysis && (<div className="space-y-2">
-      <h3 className="font-semibold">Résultats à vérifier</h3>
-      {analysis.fields.map((f:any,i:number)=>(<div key={i} className="border rounded p-2 text-sm">
-        <span className="font-medium">{f.field} :</span> {f.value||"[non lu]"}
-        {f.needs_review && <span className="ml-2 text-warning text-xs">À vérifier</span>}
-      </div>))}
-      {analysis.unread_fields.length>0 && <p className="text-sm text-warning">Champs non lus : {analysis.unread_fields.join(", ")}</p>}
-      <p className="text-xs text-gray-500">{analysis.disclaimer}</p>
-    </div>)}
-    {error && <p className="text-danger text-sm">{error}</p>}
-  </div>);
+
+  return (
+    <section className="card space-y-4" aria-labelledby="upload-title">
+      <h2 id="upload-title" className="text-xl font-bold">Déposer un document</h2>
+      <div className="alert-warning text-sm" role="note">
+        Les fichiers sont envoyés au backend et peuvent être stockés sur son serveur. N’utilisez que des documents fictifs tant que le stockage sécurisé, la durée de conservation et la suppression n’ont pas été vérifiés.
+      </div>
+      <div
+        onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={handleDrop}
+        className={`rounded border-2 border-dashed p-6 text-center ${dragOver ? "border-primary bg-primary-light" : "border-gray-300"}`}
+      >
+        <p>Glissez-déposez un fichier ici ou choisissez-le :</p>
+        <label htmlFor="document-file" className="sr-only">Choisir un document à importer</label>
+        <input
+          id="document-file"
+          type="file"
+          accept={accept}
+          aria-describedby="file-help"
+          onChange={(event) => {
+            const candidate = event.target.files?.[0];
+            if (candidate && validate(candidate)) setFile(candidate);
+          }}
+          className="mt-2"
+        />
+        <p id="file-help" className="mt-2 text-xs text-gray-500">Formats acceptés : PDF, JPG, PNG — maximum 10 Mo</p>
+      </div>
+
+      {file && (
+        <div className="space-y-2">
+          <p className="text-sm">{file.name} ({(file.size / 1024 / 1024).toFixed(2)} Mo)</p>
+          {uploading && (
+            <div>
+              <div
+                role="progressbar"
+                aria-label="Progression de l’import"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress}
+                className="h-2 w-full rounded bg-gray-200"
+              >
+                <div className="h-2 rounded bg-primary" style={{ width: `${progress}%` }} />
+              </div>
+              <button type="button" onClick={handleCancel} className="btn-secondary mt-2">Annuler</button>
+            </div>
+          )}
+          {!uploading && <button type="button" onClick={handleUpload} disabled={analyzing} className="btn-primary">Importer</button>}
+        </div>
+      )}
+
+      {analyzing && <p role="status" aria-live="polite" className="text-sm text-gray-600">Analyse en cours...</p>}
+      {analysis && (
+        <div className="space-y-2" aria-live="polite">
+          <h3 className="font-semibold">Résultats à vérifier</h3>
+          {analysis.fields.map((field, index) => (
+            <div key={`${field.field}-${index}`} className="rounded border p-2 text-sm">
+              <span className="font-medium">{field.field} :</span> {field.value ?? "Non lu"}
+              {field.needs_review && <span className="ml-2 text-xs text-warning">À vérifier</span>}
+            </div>
+          ))}
+          {analysis.unread_fields.length > 0 && <p className="text-sm text-warning">Champs non lus : {analysis.unread_fields.join(", ")}</p>}
+          <p className="text-xs text-gray-500">{analysis.disclaimer}</p>
+        </div>
+      )}
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    </section>
+  );
 }

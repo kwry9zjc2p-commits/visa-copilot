@@ -1,93 +1,154 @@
 from dataclasses import dataclass
-from typing import List
 from datetime import datetime
+import re
+from typing import Any, List
+
+
 @dataclass
 class Alert:
-    severity:str  # "incoherence_certaine"|"point_a_verifier"|"donnee_manquante"
-    field:str
-    doc_a:str
-    page_a:int|None
-    value_a:str|None
-    doc_b:str
-    page_b:int|None
-    value_b:str|None
-    explanation:str
-def normalize_name(name:str)->str:
-    return re.sub(r"\s+"," ",name.strip().lower()) if name else ""
-import re
-def check_name_variant(doc_a,doc_b,field_a,field_b)->Alert|None:
-    """Variantes de nom (ex. 'Jean Dupont' vs 'Dupont Jean') → point à vérifier, pas incohérence certaine."""
-    na,nb=normalize_name(field_a.value or ""),normalize_name(field_b.value or "")
-    if not na or not nb: return None
-    if na==nb: return None
-    # Ordre des mots inversé = point à vérifier (pas certain)
-    if set(na.split())==set(nb.split()):
-        return Alert("point_a_verifier","nom",doc_a,field_a.page,field_a.value,doc_b,field_b.page,field_b.value,"Les noms contiennent les mêmes mots dans un ordre différent. À vérifier (ex. nom/prénom inversés).")
-    return Alert("incoherence_certaine","nom",doc_a,field_a.page,field_a.value,doc_b,field_b.page,field_b.value,"Les noms sont différents.")
-def parse_date(s:str)->datetime|None:
-    for fmt in ("%d/%m/%Y","%Y-%m-%d"):
-        try: return datetime.strptime(s,fmt)
-        except: pass
+    severity: str  # incoherence_certaine | point_a_verifier | donnee_manquante
+    field: str
+    doc_a: str
+    page_a: int | None
+    value_a: str | None
+    doc_b: str | None
+    page_b: int | None
+    value_b: str | None
+    explanation: str
+
+
+def field_value(field: Any, name: str, default: Any = None) -> Any:
+    if isinstance(field, dict):
+        return field.get(name, default)
+    return getattr(field, name, default)
+
+
+def normalize_name(name: str) -> str:
+    return re.sub(r"\s+", " ", name.strip().lower()) if name else ""
+
+
+def check_name_variant(doc_a: str, doc_b: str, field_a: Any, field_b: Any) -> Alert | None:
+    """Les noms inversés restent un point à vérifier, pas une incohérence certaine."""
+    value_a = field_value(field_a, "value") or ""
+    value_b = field_value(field_b, "value") or ""
+    normalized_a, normalized_b = normalize_name(value_a), normalize_name(value_b)
+    if not normalized_a or not normalized_b or normalized_a == normalized_b:
+        return None
+    page_a = field_value(field_a, "page")
+    page_b = field_value(field_b, "page")
+    if set(normalized_a.split()) == set(normalized_b.split()):
+        return Alert(
+            "point_a_verifier", "nom", doc_a, page_a, value_a, doc_b, page_b, value_b,
+            "Les noms contiennent les mêmes mots dans un ordre différent. À vérifier (ex. nom/prénom inversés).",
+        )
+    return Alert("incoherence_certaine", "nom", doc_a, page_a, value_a, doc_b, page_b, value_b, "Les noms sont différents.")
+
+
+def parse_date(value: str) -> datetime | None:
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(value, fmt)
+        except (TypeError, ValueError):
+            pass
     return None
-def check_date_conflict(doc_a,doc_b,field_a,field_b)->Alert|None:
-    da,db=parse_date(field_a.value or ""),parse_date(field_b.value or "")
-    if not da or not db: return None
-    if da==db: return None
-    return Alert("incoherence_certaine","date_expiration",doc_a,field_a.page,field_a.value,doc_b,field_b.page,field_b.value,"Les dates d'expiration diffèrent.")
-def check_amount_conflict(doc_a,doc_b,field_a,field_b)->Alert|None:
-    va,vb=field_a.value,field_b.value
-    if not va or not vb: return None
+
+
+def check_date_conflict(doc_a: str, doc_b: str, field_a: Any, field_b: Any) -> Alert | None:
+    value_a = field_value(field_a, "value")
+    value_b = field_value(field_b, "value")
+    date_a, date_b = parse_date(value_a or ""), parse_date(value_b or "")
+    if not date_a or not date_b or date_a == date_b:
+        return None
+    return Alert(
+        "incoherence_certaine", "date_expiration", doc_a,
+        field_value(field_a, "page"), value_a, doc_b, field_value(field_b, "page"), value_b,
+        "Les dates d'expiration diffèrent.",
+    )
+
+
+def check_amount_conflict(doc_a: str, doc_b: str, field_a: Any, field_b: Any) -> Alert | None:
+    value_a = field_value(field_a, "value")
+    value_b = field_value(field_b, "value")
+    if not value_a or not value_b:
+        return None
     try:
-        fa,fb=float(va.replace(",",".")),float(vb.replace(",","."))
-    except: return None
-    if fa==fb: return None
-    return Alert("incoherence_certaine","montant",doc_a,field_a.page,field_a.value,doc_b,field_b.page,field_b.value,"Les montants diffèrent.")
-def check_stay_period(doc_a,doc_b,field_a,field_b)->Alert|None:
-    da,db=parse_date(field_a.value or ""),parse_date(field_b.value or "")
-    if not da or not db: return None
-    if da>=db:
-        return Alert("incoherence_certaine","periode_sejour",doc_a,field_a.page,field_a.value,doc_b,field_b.page,field_b.value,"La date de début est postérieure ou égale à la date de fin.")
-    return None
-def check_expired(doc,field)->Alert|None:
-    d=parse_date(field.value or "")
-    if not d: return None
-    if d<datetime.now():
-        return Alert("incoherence_certaine","date_expiration",doc,field.page,field.value,None,None,None,"La pièce est expirée.")
-    return None
-def check_missing(field)->Alert|None:
-    if field.value is None:
-        return Alert("donnee_manquante",field.field,"","",None,"","",None,f"Champ '{field.field}' non lu.")
-    return None
-def run_checks(docs:List[dict])->List[Alert]:
-    """docs: liste de {id, fields:[ExtractedField]}"""
-    alerts=[]
-    # Champs manquants
-    for d in docs:
-        for f in d["fields"]:
-            a=check_missing(f)
-            if a: alerts.append(a)
-    # Comparaisons par paires
-    for i in range(len(docs)):
-        for j in range(i+1,len(docs)):
-            fa={f["field"]:f for f in docs[i]["fields"]}
-            fb={f["field"]:f for f in docs[j]["fields"]}
-            for field in ["nom","date_expiration","montant"]:
-                if field in fa and field in fb:
-                    if field=="nom":
-                        a=check_name_variant(docs[i]["id"],docs[j]["id"],fa[field],fb[field])
-                    elif field=="date_expiration":
-                        a=check_date_conflict(docs[i]["id"],docs[j]["id"],fa[field],fb[field])
-                    else:
-                        a=check_amount_conflict(docs[i]["id"],docs[j]["id"],fa[field],fb[field])
-                    if a: alerts.append(a)
-            # Période de séjour (début/fin)
-            if "date_debut" in fa and "date_fin" in fb:
-                a=check_stay_period(docs[i]["id"],docs[j]["id"],fa["date_debut"],fb["date_fin"])
-                if a: alerts.append(a)
-    # Pièce expirée
-    for d in docs:
-        for f in d["fields"]:
-            if f["field"]=="date_expiration":
-                a=check_expired(d["id"],f)
-                if a: alerts.append(a)
+        amount_a = float(value_a.replace(",", "."))
+        amount_b = float(value_b.replace(",", "."))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if amount_a == amount_b:
+        return None
+    return Alert(
+        "incoherence_certaine", "montant", doc_a,
+        field_value(field_a, "page"), value_a, doc_b, field_value(field_b, "page"), value_b,
+        "Les montants diffèrent.",
+    )
+
+
+def check_stay_period(doc_a: str, doc_b: str, field_a: Any, field_b: Any) -> Alert | None:
+    value_a = field_value(field_a, "value")
+    value_b = field_value(field_b, "value")
+    date_a, date_b = parse_date(value_a or ""), parse_date(value_b or "")
+    if not date_a or not date_b or date_a < date_b:
+        return None
+    return Alert(
+        "incoherence_certaine", "periode_sejour", doc_a,
+        field_value(field_a, "page"), value_a, doc_b, field_value(field_b, "page"), value_b,
+        "La date de début est postérieure ou égale à la date de fin.",
+    )
+
+
+def check_expired(doc: str, field: Any) -> Alert | None:
+    value = field_value(field, "value")
+    date = parse_date(value or "")
+    if not date or date >= datetime.now():
+        return None
+    return Alert(
+        "incoherence_certaine", "date_expiration", doc,
+        field_value(field, "page"), value, None, None, None, "La pièce est expirée.",
+    )
+
+
+def check_missing(field: Any) -> Alert | None:
+    if field_value(field, "value") is not None:
+        return None
+    field_name = field_value(field, "field", "")
+    return Alert("donnee_manquante", field_name, "", None, None, "", None, None, f"Champ '{field_name}' non lu.")
+
+
+def run_checks(docs: List[dict]) -> List[Alert]:
+    """Vérifie des champs extraits reçus comme objets ou comme dictionnaires JSON."""
+    alerts: List[Alert] = []
+    for document in docs:
+        for field in document.get("fields", []):
+            alert = check_missing(field)
+            if alert:
+                alerts.append(alert)
+
+    for index, document_a in enumerate(docs):
+        for document_b in docs[index + 1:]:
+            fields_a = {field_value(field, "field"): field for field in document_a.get("fields", [])}
+            fields_b = {field_value(field, "field"): field for field in document_b.get("fields", [])}
+            for name in ("nom", "date_expiration", "montant"):
+                if name not in fields_a or name not in fields_b:
+                    continue
+                checker = {
+                    "nom": check_name_variant,
+                    "date_expiration": check_date_conflict,
+                    "montant": check_amount_conflict,
+                }[name]
+                alert = checker(document_a["id"], document_b["id"], fields_a[name], fields_b[name])
+                if alert:
+                    alerts.append(alert)
+            if "date_debut" in fields_a and "date_fin" in fields_b:
+                alert = check_stay_period(document_a["id"], document_b["id"], fields_a["date_debut"], fields_b["date_fin"])
+                if alert:
+                    alerts.append(alert)
+
+    for document in docs:
+        for field in document.get("fields", []):
+            if field_value(field, "field") == "date_expiration":
+                alert = check_expired(document["id"], field)
+                if alert:
+                    alerts.append(alert)
     return alerts

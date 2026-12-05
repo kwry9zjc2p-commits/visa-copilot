@@ -64,7 +64,7 @@ def test_false_positive_date_format():
     assert alert is None  # même date, formats différents → pas d'alerte
 
 def test_no_score_no_credibility():
-    docs=[{"id":"a","fields":[make_field("nom","X"),make_field("date_expiration","01/01/2020")}]]
+    docs=[{"id":"a","fields":[make_field("nom","X"),make_field("date_expiration","01/01/2020")]}]
     alerts=run_checks(docs)
     # Vérifie qu'aucune alerte ne contient de score ou de jugement de crédibilité
     for a in alerts:

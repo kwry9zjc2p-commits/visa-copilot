@@ -20,12 +20,12 @@ def submit(payload:Answer,db:Session=Depends(get_db),user:User=Depends(get_curre
         ChecklistRequirement.country==payload.destination,
         ChecklistRequirement.visa_type==payload.visa_type
     ).all()
-    if not reqs:
-        return {"status":"information_non_verifiee","requirements":[],"source_suggestion":None,"disclaimer":"Combinaison non couverte. Consultez une source officielle. Aucune déduction d'admissibilité."}
     # Questions pertinentes selon les réponses
     questions=[]
     if payload.visa_type=="short_stay":
         questions.append("Quelle est la durée prévue du séjour ?")
     if payload.nationality!=payload.residence_country:
         questions.append("Justificatif de résidence dans le pays déclaré ?")
+    if not reqs:
+        return {"status":"information_non_verifiee","requirements":[],"source_suggestion":None,"questions":questions,"disclaimer":"Combinaison non couverte. Consultez une source officielle. Aucune déduction d'admissibilité."}
     return {"status":"ok","requirements":[{"id":r.id,"label":r.label,"source_id":r.source_id} for r in reqs],"questions":questions,"disclaimer":"Les questions portent sur la collecte d'informations. Aucune règle d'admissibilité n'est appliquée automatiquement."}

@@ -66,3 +66,30 @@ def test_admin_route_forbidden(client):
     client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
     res=client.get("/api/admin/users")
     assert res.status_code==403
+
+def test_production_rejects_placeholder_jwt_secrets(monkeypatch):
+    from app.main import validate_security_configuration
+    monkeypatch.setenv("ENV","production")
+    monkeypatch.setenv("JWT_SECRET","change_me")
+    monkeypatch.setenv("JWT_REFRESH_SECRET","change_me_refresh")
+    with pytest.raises(RuntimeError,match="JWT_SECRET"):
+        validate_security_configuration()
+
+def test_production_rejects_reused_jwt_secrets(monkeypatch):
+    from app.main import validate_security_configuration
+    monkeypatch.setenv("ENV","production")
+    monkeypatch.setenv("JWT_SECRET","a"*40)
+    monkeypatch.setenv("JWT_REFRESH_SECRET","a"*40)
+    with pytest.raises(RuntimeError,match="must be different"):
+        validate_security_configuration()
+
+def test_non_local_cookie_is_secure(monkeypatch):
+    from fastapi import Response
+    from app.routes.auth import set_cookies
+    monkeypatch.setenv("ENV","staging")
+    response=Response()
+    set_cookies(response,"access-test","refresh-test")
+    cookies=[value.decode() for key,value in response.raw_headers if key.lower()==b"set-cookie"]
+    assert len(cookies)==2
+    assert all("; Secure" in cookie for cookie in cookies)
+    assert all("HttpOnly" in cookie for cookie in cookies)

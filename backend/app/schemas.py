@@ -10,3 +10,5 @@ class VisaApplicationCreate(BaseModel):
     destination:str
     visa_type:str
     purpose:str
+    duration:str|None=None
+    residence_country:str|None=None
