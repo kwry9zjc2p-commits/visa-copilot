@@ -62,7 +62,7 @@ export default function ExportPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <Link href="/dossiers" className="link text-sm">{t("dossiers.detail.back")}</Link>
+      <Link href="/dossiers" className="link inline-flex min-h-11 items-center text-sm">{t("dossiers.detail.back")}</Link>
       <PageHeader title={t("dossiers.export.title")} intro={t("dossiers.export.intro")} />
 
       <section className="card space-y-5">

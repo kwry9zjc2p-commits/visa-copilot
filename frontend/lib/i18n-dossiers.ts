@@ -152,10 +152,10 @@ export const dossiersFr = {
   "dossiers.documents.detached": "Document détaché",
   "dossiers.documents.added": "Ajouté le {date}",
 
-  "documents.analysis.not_analyzed": "Non analysé",
+  "documents.analysis.not_analyzed": "Importé — non analysé",
   "documents.analysis.unavailable": "Analyse indisponible",
-  "documents.analysis.no_text": "Aucun texte lisible",
-  "documents.analysis.needs_review": "À vérifier manuellement",
+  "documents.analysis.no_text": "Aucun texte lisible — vérification manuelle requise",
+  "documents.analysis.needs_review": "Analyse disponible — vérification manuelle requise",
   "documents.uploaded": "Ajouté le {date}",
   "documents.linked": "Joint à {count} dossier(s)",
 
@@ -424,10 +424,10 @@ export const dossiersEn: DossierDictionary = {
   "dossiers.documents.detached": "Document detached",
   "dossiers.documents.added": "Added on {date}",
 
-  "documents.analysis.not_analyzed": "Not analysed",
+  "documents.analysis.not_analyzed": "Uploaded — not analysed",
   "documents.analysis.unavailable": "Analysis unavailable",
-  "documents.analysis.no_text": "No readable text",
-  "documents.analysis.needs_review": "To check manually",
+  "documents.analysis.no_text": "No readable text — manual check required",
+  "documents.analysis.needs_review": "Analysis available — manual check required",
   "documents.uploaded": "Uploaded on {date}",
   "documents.linked": "Attached to {count} file(s)",
 
@@ -693,10 +693,10 @@ export const dossiersAr: DossierDictionary = {
   "dossiers.documents.detached": "تم فصل الوثيقة",
   "dossiers.documents.added": "أُضيفت في {date}",
 
-  "documents.analysis.not_analyzed": "لم تُحلَّل",
+  "documents.analysis.not_analyzed": "مُستورَدة — لم تُحلَّل",
   "documents.analysis.unavailable": "التحليل غير متاح",
-  "documents.analysis.no_text": "لا يوجد نص مقروء",
-  "documents.analysis.needs_review": "للتحقق يدويًا",
+  "documents.analysis.no_text": "لا يوجد نص مقروء — يلزم تحقق يدوي",
+  "documents.analysis.needs_review": "التحليل متاح — يلزم تحقق يدوي",
   "documents.uploaded": "أُرسلت في {date}",
   "documents.linked": "مرفقة بعدد {count} من الملفات",
 

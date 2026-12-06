@@ -18,7 +18,7 @@ export default function NewDossierPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <Link href="/dossiers" className="link text-sm">{t("dossiers.detail.back")}</Link>
+      <Link href="/dossiers" className="link inline-flex min-h-11 items-center text-sm">{t("dossiers.detail.back")}</Link>
       <PageHeader title={t("dossiers.new.title")} intro={t("dossiers.new.intro")} />
       <section className="card">
         <DossierForm

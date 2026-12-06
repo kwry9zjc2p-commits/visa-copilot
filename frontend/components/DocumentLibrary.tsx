@@ -101,6 +101,8 @@ export function DocumentLibrary({ refreshKey = 0 }: { refreshKey?: number }) {
         <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">{t("library.empty")}</p>
       )}
 
+      {!loading && !loadError && documents.length > 0 && <p className="text-sm text-slate-600">{t("library.note")}</p>}
+
       {!loading && !loadError && documents.length > 0 && (
         <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200">
           {documents.map((doc) => {

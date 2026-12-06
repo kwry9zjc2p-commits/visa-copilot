@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Loader } from "../components/Loader";
+import { NextSteps } from "../components/NextSteps";
 import { SectorPicker } from "../components/SectorPicker";
 import { EmptyState, ErrorState, Icon, PageHeader, StatusBadge } from "../components/ui";
 import { useLocale } from "../context/LocaleContext";
@@ -98,7 +99,8 @@ export default function DashboardPage() {
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <section aria-labelledby="automations-title" className="min-w-0 space-y-4">
-          <h2 id="automations-title" className="sr-only">{t("dashboard.title")}</h2>
+          <NextSteps automations={automations} pending={pending} />
+          <h2 id="automations-title" className="pt-2 text-lg font-semibold text-slate-950">{t("dashboard.list.title")}</h2>
           {automations.length === 0 ? (
             <EmptyState title={t("dashboard.empty.title")}>
               {templates.length ? t("dashboard.empty.text") : t("dashboard.templates.none")}
@@ -148,12 +150,6 @@ export default function DashboardPage() {
         </section>
 
         <aside className="min-w-0 space-y-4">
-          <section aria-labelledby="pending-title" className="card space-y-2">
-            <h2 id="pending-title" className="font-semibold text-slate-950">{t("dashboard.pending.title")}</h2>
-            <p className="text-sm text-slate-700">{pending ? t("dashboard.pending.count", { count: pending }) : t("dashboard.pending.none")}</p>
-            {pending > 0 && <Link href="/approvals" className="link inline-flex min-h-11 items-center gap-1 text-sm">{t("dashboard.pending.link")}<Icon name="arrow" /></Link>}
-          </section>
-
           <section aria-labelledby="kill-title" className="card space-y-3">
             <h2 id="kill-title" className="flex items-center gap-2 font-semibold text-slate-950"><Icon name="pause" />{t("dashboard.kill.title")}</h2>
             <p className="text-sm text-slate-700">{t("dashboard.kill.text")}</p>

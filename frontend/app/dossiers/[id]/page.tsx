@@ -142,7 +142,7 @@ function InfoSection({ dossier, onChange, reload, t }: { dossier: Dossier; onCha
                   <p className="text-amber-900" dir="auto">{t("dossiers.source.candidates", { values: meta.candidates.join(" · ") })}</p>
                 )}
                 {canConfirm && (
-                  <button type="button" className="link text-sm" disabled={confirming !== null} onClick={() => confirm([key])}>{t("dossiers.info.confirm")}</button>
+                  <button type="button" className="link inline-flex min-h-11 items-center text-sm" disabled={confirming !== null} onClick={() => confirm([key])}>{t("dossiers.info.confirm")}</button>
                 )}
               </dd>
             </div>
@@ -157,7 +157,7 @@ function InfoSection({ dossier, onChange, reload, t }: { dossier: Dossier; onCha
             {dossier.items.some((i) => i.needs_review) && (
               <div className="alert-warning flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>{t("dossiers.items.review")}</span>
-                {!readOnly && <button type="button" className="link" disabled={confirming !== null} onClick={() => confirm(["items"])}>{t("dossiers.info.confirm")}</button>}
+                {!readOnly && <button type="button" className="link inline-flex min-h-11 items-center" disabled={confirming !== null} onClick={() => confirm(["items"])}>{t("dossiers.info.confirm")}</button>}
               </div>
             )}
             <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -314,6 +314,12 @@ function DocumentsSection({ dossier, onChange, t }: { dossier: Dossier; onChange
     void loadLibrary();
   }
 
+  /** After an analysis attempt, refresh the dossier so the analysis status shown is the stored one. */
+  async function refreshStatuses() {
+    const result = await api<Dossier>(`/api/dossiers/${dossier.id}`, {}, locale);
+    if (result.ok) onChange(result.data);
+  }
+
   async function detach(documentId: string) {
     setBusy(true);
     const result = await api<Dossier>(`/api/dossiers/${dossier.id}/documents/${encodeURIComponent(documentId)}`, del(), locale);
@@ -376,7 +382,7 @@ function DocumentsSection({ dossier, onChange, t }: { dossier: Dossier; onChange
               )}
             </div>
           )}
-          <FileUpload onUploaded={(id) => { void attach(id); }} />
+          <FileUpload onUploaded={(id) => { void attach(id); }} onAnalyzed={() => { void refreshStatuses(); }} />
         </div>
       )}
     </Section>
@@ -544,7 +550,7 @@ export default function DossierPage() {
   if (error) {
     return (
       <div className="mx-auto max-w-4xl space-y-4">
-        <Link href="/dossiers" className="link text-sm">{t("dossiers.detail.back")}</Link>
+        <Link href="/dossiers" className="link inline-flex min-h-11 items-center text-sm">{t("dossiers.detail.back")}</Link>
         <ErrorState message={error.status === 0 || error.status >= 500 ? t("dossiers.detail.error") : t(errorKeyForResult(error))} onRetry={error.status === 404 ? undefined : load} />
       </div>
     );
@@ -554,7 +560,7 @@ export default function DossierPage() {
   const reviewLabels = dossier.fields_to_review.map((key) => t(`dossiers.field.${key}`)).join(", ");
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <Link href="/dossiers" className="link text-sm">{t("dossiers.detail.back")}</Link>
+      <Link href="/dossiers" className="link inline-flex min-h-11 items-center text-sm">{t("dossiers.detail.back")}</Link>
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="break-words text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl" dir="auto">

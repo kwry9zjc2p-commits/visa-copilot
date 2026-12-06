@@ -44,10 +44,12 @@ export function DraftView({ draft, to }: { draft: EmailDraft; to?: string | null
   );
 }
 
-export function RunResult({ output, headingLevel = 3 }: { output: RunOutput; headingLevel?: 3 | 4 }) {
+export function RunResult({ output, headingLevel = 3, correctionHint = false }: { output: RunOutput; headingLevel?: 3 | 4; correctionHint?: boolean }) {
   const { t } = useLocale();
   const H = headingLevel === 3 ? "h3" : "h4";
   const email = output.proposed_actions.find((action) => action.type === "send_email");
+  const toReview = output.fields.filter((f) => f.value && f.needs_review).length;
+  const notFound = output.fields.filter((f) => !f.value).length;
   const recipient = email ? ((email.payload.to as string | null | undefined) ?? null) : undefined;
 
   return (
@@ -63,6 +65,9 @@ export function RunResult({ output, headingLevel = 3 }: { output: RunOutput; hea
       {output.fields.length > 0 && (
         <section className="space-y-2">
           <H className="font-semibold text-slate-900">{t("result.fields")}</H>
+          {(toReview > 0 || notFound > 0) && (
+            <p className="text-sm text-slate-700">{t("result.fields.summary", { review: toReview, missing: notFound })}</p>
+          )}
           <dl className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
             {output.fields.map((field) => (
               <div key={field.key} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-start sm:gap-4">
@@ -80,6 +85,9 @@ export function RunResult({ output, headingLevel = 3 }: { output: RunOutput; hea
               </div>
             ))}
           </dl>
+          {correctionHint && (toReview > 0 || notFound > 0) && (
+            <p className="flex items-start gap-2 text-sm text-slate-700"><Icon name="info" className="mt-0.5 h-4 w-4" />{t("result.fields.correct")}</p>
+          )}
         </section>
       )}
 

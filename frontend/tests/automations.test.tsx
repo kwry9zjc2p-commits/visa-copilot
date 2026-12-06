@@ -249,6 +249,19 @@ describe("Automation detail", () => {
   });
 });
 
+describe("Run history", () => {
+  it("shows a retryable error instead of an empty history when runs fail to load", async () => {
+    setRoutes([
+      { path: "/api/automations/7", body: detail() },
+      { path: "/api/catalog", body: CATALOG },
+      { path: "/api/automations/7/runs", status: 500, body: {} },
+    ]);
+    renderWithProviders(<AutomationPage />);
+    expect(await screen.findByText("Impossible de charger l’historique des exécutions pour le moment.")).toBeInTheDocument();
+    expect(screen.queryByText("Aucune exécution pour l’instant.")).not.toBeInTheDocument();
+  });
+});
+
 describe("Approvals", () => {
   const action = { id: 3, automation_id: 7, automation_name: "Devis export", run_id: 1, type: "send_email", payload: { label: "Envoyer la réponse", to: "achats@example.com", subject: "Votre devis", body: "Bonjour" }, status: "pending", execution: "not_executed", decided_at: null, created_at: null };
 
@@ -260,7 +273,12 @@ describe("Approvals", () => {
     renderWithProviders(<ApprovalsPage />);
     expect(await screen.findByText("Votre devis")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Approuver" }));
+    // An explicit confirmation is required: nothing is called before it.
+    expect(calls("POST", "/api/actions/3/approve")).toHaveLength(0);
+    expect(screen.getByText(/Elle ne sera pas exécutée automatiquement/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Oui, approuver" }));
     expect(await screen.findByText(/rien n’a été envoyé ni modifié/)).toBeInTheDocument();
+    expect(calls("POST", "/api/actions/3/approve")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Approuver" })).not.toBeInTheDocument();
   });
 
@@ -271,6 +289,7 @@ describe("Approvals", () => {
     ]);
     renderWithProviders(<ApprovalsPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Refuser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Oui, refuser" }));
     expect(await screen.findByText("Cette action a déjà été traitée.")).toBeInTheDocument();
   });
 

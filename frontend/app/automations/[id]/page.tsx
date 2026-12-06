@@ -40,6 +40,16 @@ function Section({ id, title, intro, children, muted }: { id: string; title: str
   );
 }
 
+/** Makes a test (preview only) and a real run impossible to confuse; text, icon and colour all differ. */
+function RunKindBadge({ kind }: { kind: "test" | "live" }) {
+  const { t } = useLocale();
+  return kind === "test" ? (
+    <span className="badge bg-sky-100 text-sky-900"><Icon name="info" className="h-3.5 w-3.5" />{t("history.kind.test")}</span>
+  ) : (
+    <span className="badge bg-indigo-100 text-indigo-900"><Icon name="play" className="h-3.5 w-3.5" />{t("history.kind.live")}</span>
+  );
+}
+
 /* ------------------------------------------------------------------ Questions */
 function QuestionField({ question, answers, setAnswer, error, documents, disabled, t }: {
   question: Question;
@@ -283,10 +293,10 @@ function TestPanel({ automation, limit, onTested, t, locale }: { automation: Aut
       {run && (
         <div className="space-y-3 border-t border-slate-200 pt-4" aria-live="polite">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-semibold text-slate-950">{t("test.result")}</h3>
+            <h3 className="flex flex-wrap items-center gap-2 font-semibold text-slate-950">{t("test.result")}<RunKindBadge kind="test" /></h3>
             <span className="text-sm text-slate-600">{t("test.preview")}</span>
           </div>
-          <RunResult output={run.output} headingLevel={4} />
+          <RunResult output={run.output} headingLevel={4} correctionHint />
           <CreateDossierFromRun runId={run.id} />
         </div>
       )}
@@ -482,8 +492,8 @@ function ControlPanel({ automation, limit, onChange, t, locale }: { automation: 
             {t("run.done", { count: lastRun.output.proposed_actions.length })}
             {lastRun.output.proposed_actions.length > 0 && <Link href="/approvals" className="link">{t("run.goApprovals")}</Link>}
           </p>
-          <h3 className="font-semibold text-slate-950">{t("run.result")}</h3>
-          <RunResult output={lastRun.output} headingLevel={4} />
+          <h3 className="flex flex-wrap items-center gap-2 font-semibold text-slate-950">{t("run.result")}<RunKindBadge kind="live" /></h3>
+          <RunResult output={lastRun.output} headingLevel={4} correctionHint />
           <CreateDossierFromRun runId={lastRun.id} />
         </div>
       )}
@@ -494,16 +504,23 @@ function ControlPanel({ automation, limit, onChange, t, locale }: { automation: 
 function RunsHistory({ automationId, refreshKey, t }: { automationId: number; refreshKey: number; t: Translate }) {
   const { formatDateTime } = useLocale();
   const [runs, setRuns] = useState<Run[] | null>(null);
-  useEffect(() => {
-    api<Run[]>(`/api/automations/${automationId}/runs`).then((r) => setRuns(r.ok ? r.data : []));
-  }, [automationId, refreshKey]);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(async () => {
+    setFailed(false);
+    setRuns(null);
+    const result = await api<Run[]>(`/api/automations/${automationId}/runs`);
+    // A failed load is an error, not an empty history.
+    if (!result.ok) { setFailed(true); return; }
+    setRuns(result.data);
+  }, [automationId]);
+  useEffect(() => { void load(); }, [load, refreshKey]);
   return (
     <Section id="history" title={t("history.title")}>
-      {runs === null ? <Loader /> : runs.length === 0 ? <p className="text-sm text-slate-600">{t("history.empty")}</p> : (
+      {failed ? <ErrorState message={t("history.error")} onRetry={load} /> : runs === null ? <Loader /> : runs.length === 0 ? <p className="text-sm text-slate-600">{t("history.empty")}</p> : (
         <ul className="divide-y divide-slate-200 text-sm">
           {runs.slice(0, 10).map((run) => (
             <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-              <span className="font-medium text-slate-900">{t(`history.kind.${run.kind}`)}{run.created_at && <span className="font-normal text-slate-600"> · {formatDateTime(run.created_at)}</span>}</span>
+              <span className="flex flex-wrap items-center gap-2 font-medium text-slate-900"><RunKindBadge kind={run.kind} />{run.created_at && <span className="font-normal text-slate-600"> · {formatDateTime(run.created_at)}</span>}</span>
               <span className={`badge ${run.status === "completed" ? "badge-ok" : "badge-review"}`}>{t(`history.status.${run.status}`)}</span>
             </li>
           ))}

@@ -37,7 +37,11 @@ export default function ActivityPage() {
               <span className="font-medium text-slate-900">{label(entry.action)}</span>
               <span className="text-sm text-slate-600">
                 {entry.created_at ? formatDateTime(entry.created_at) : ""}
-                {entry.entity_id && <span className="ms-2 text-slate-500">#{entry.entity_id}</span>}
+                {entry.entity_id && (
+                  <span className="ms-2 text-slate-500">
+                    {/^\d+$/.test(entry.entity_id) && `activity.entity.${entry.entity_type}` in messages.fr ? t("activity.ref", { type: t(`activity.entity.${entry.entity_type}`), id: entry.entity_id }) : `#${entry.entity_id}`}
+                  </span>
+                )}
               </span>
             </li>
           ))}

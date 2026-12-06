@@ -30,7 +30,7 @@ export function analysisErrorKey(status: number): MessageKey {
   return "upload.error.analysis";
 }
 
-export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => void }) {
+export function FileUpload({ onUploaded, onAnalyzed }: { onUploaded?: (docId: string) => void; onAnalyzed?: (docId: string) => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [progress, setProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
@@ -92,6 +92,8 @@ export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => voi
       setError(t("upload.error.analysis"));
     } finally {
       setAnalyzing(false);
+      // The backend stores the analysis status even when analysis fails: let lists refresh it.
+      onAnalyzed?.(docId);
     }
   }
 

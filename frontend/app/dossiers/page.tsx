@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { DossierStatusBadge } from "../../components/DossierBits";
 import { Loader } from "../../components/Loader";
 import { EmptyState, ErrorState, Icon, PageHeader } from "../../components/ui";
@@ -19,10 +19,13 @@ export default function DossiersPage() {
   const [data, setData] = useState<DossierPage | null>(null);
   const [error, setError] = useState("");
 
+  const requestId = useRef(0);
   const load = useCallback(async () => {
     setError("");
     setData(null);
+    const current = ++requestId.current;
     const result = await api<DossierPage>(`/api/dossiers${filterQuery({ ...filters, page_size: PAGE_SIZE })}`, {}, locale);
+    if (current !== requestId.current) return;
     if (!result.ok) {
       // A failed load is shown as an error, never as an empty list.
       setError(result.status === 0 || result.status >= 500 ? t("dossiers.error") : t(errorKeyForResult(result)));
@@ -30,6 +33,11 @@ export default function DossiersPage() {
     }
     setData(result.data);
   }, [filters, locale, t]);
+
+  useEffect(() => {
+    // Deep link from the dashboard (?review=1), read once so the page stays static.
+    if (new URLSearchParams(window.location.search).get("review") === "1") setFilters((f) => ({ ...f, review: true, page: 1 }));
+  }, []);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -110,7 +118,7 @@ export default function DossiersPage() {
               <li key={dossier.id} className="card p-4 sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 space-y-1">
-                    <Link href={`/dossiers/${dossier.id}`} className="link break-words text-base font-semibold" dir="auto">
+                    <Link href={`/dossiers/${dossier.id}`} className="link inline-flex min-h-11 items-center break-words text-base font-semibold" dir="auto">
                       {dossier.fields.reference || `${t("dossiers.noReference")} (#${dossier.id})`}
                     </Link>
                     <p className="text-sm text-slate-700" dir="auto">

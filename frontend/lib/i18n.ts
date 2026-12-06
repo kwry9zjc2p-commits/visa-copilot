@@ -1,4 +1,5 @@
 import { dossiersAr, dossiersEn, dossiersFr, type DossierMessageKey } from "./i18n-dossiers";
+import { uxAr, uxEn, uxFr, type UxMessageKey } from "./i18n-ux";
 
 export type Locale = "fr" | "ar" | "en";
 export const locales: Locale[] = ["fr", "ar", "en"];
@@ -256,7 +257,7 @@ const fr = {
   "history.title": "Exécutions récentes",
   "history.empty": "Aucune exécution pour l’instant.",
   "history.kind.test": "Test",
-  "history.kind.live": "Exécution",
+  "history.kind.live": "Exécution réelle",
   "history.status.completed": "Terminée",
   "history.status.needs_review": "À vérifier",
 
@@ -433,7 +434,7 @@ const fr = {
 } as const;
 
 type BaseKey = keyof typeof fr;
-export type MessageKey = BaseKey | DossierMessageKey;
+export type MessageKey = BaseKey | DossierMessageKey | UxMessageKey;
 type Dictionary = Record<BaseKey, string>;
 
 const en: Dictionary = {
@@ -683,7 +684,7 @@ const en: Dictionary = {
   "history.title": "Recent runs",
   "history.empty": "No run yet.",
   "history.kind.test": "Test",
-  "history.kind.live": "Run",
+  "history.kind.live": "Real run",
   "history.status.completed": "Completed",
   "history.status.needs_review": "Needs review",
 
@@ -1106,7 +1107,7 @@ const ar: Dictionary = {
   "history.title": "عمليات التشغيل الأخيرة",
   "history.empty": "لا توجد عمليات تشغيل بعد.",
   "history.kind.test": "اختبار",
-  "history.kind.live": "تشغيل",
+  "history.kind.live": "تشغيل فعلي",
   "history.status.completed": "مكتمل",
   "history.status.needs_review": "للتحقق",
 
@@ -1283,9 +1284,9 @@ const ar: Dictionary = {
 };
 
 export const messages: Record<Locale, Record<MessageKey, string>> = {
-  fr: { ...fr, ...dossiersFr },
-  ar: { ...ar, ...dossiersAr },
-  en: { ...en, ...dossiersEn },
+  fr: { ...fr, ...dossiersFr, ...uxFr },
+  ar: { ...ar, ...dossiersAr, ...uxAr },
+  en: { ...en, ...dossiersEn, ...uxEn },
 };
 
 export type TranslationVars = Record<string, string | number>;
