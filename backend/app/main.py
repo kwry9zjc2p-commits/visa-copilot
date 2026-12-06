@@ -51,6 +51,9 @@ def run_light_migrations(bind=engine) -> None:
         if "analysis_status" not in columns["documents"]:
             connection.execute(text("ALTER TABLE documents ADD COLUMN analysis_status VARCHAR NOT NULL DEFAULT 'not_analyzed'"))
         _migrate_pending_actions(connection, inspector, columns["pending_actions"])
+        if inspector.has_table("dossiers"):
+            # Statuses renamed when dossiers became export order follow-ups (open/in_preparation -> to_complete).
+            connection.execute(text("UPDATE dossiers SET status = 'to_complete' WHERE status IN ('open', 'in_preparation')"))
         if "business_sector" not in columns["users"]:
             connection.execute(text("ALTER TABLE users ADD COLUMN business_sector VARCHAR"))
         if "mfa_last_step" not in columns["users"]:

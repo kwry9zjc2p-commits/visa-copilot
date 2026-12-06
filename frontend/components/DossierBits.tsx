@@ -5,8 +5,9 @@ import type { AnalysisStatus, CheckStatus, DossierStatus, FieldMeta } from "../l
 import type { ActionState } from "../lib/automations";
 
 const STATUS_TONE: Record<DossierStatus, string> = {
-  open: "bg-sky-100 text-sky-900",
-  in_preparation: "bg-amber-100 text-amber-900",
+  to_complete: "bg-amber-100 text-amber-900",
+  ready_for_review: "bg-sky-100 text-sky-900",
+  waiting_customer: "bg-violet-100 text-violet-900",
   ready_to_ship: "bg-indigo-100 text-indigo-900",
   shipped: "bg-emerald-100 text-emerald-900",
   closed: "bg-slate-200 text-slate-800",

@@ -3,8 +3,8 @@
 export const dossiersFr = {
   "nav.dossiers": "Dossiers",
 
-  "dossiers.title": "Dossiers de commande et d’expédition",
-  "dossiers.intro": "Regroupez pour chaque commande ou expédition les informations, les pièces jointes, la liste des documents et les actions à faire. Seules les informations que vous possédez sont nécessaires.",
+  "dossiers.title": "Dossiers de commande export",
+  "dossiers.intro": "Un espace par commande, de sa réception jusqu’à l’expédition : informations, documents joints, pièces reçues ou manquantes, relances et avancement. Seules les informations que vous possédez sont nécessaires.",
   "dossiers.new": "Créer un dossier",
   "dossiers.export": "Exporter en CSV",
   "dossiers.search": "Rechercher",
@@ -37,8 +37,9 @@ export const dossiersFr = {
 
   "dossiers.kind.order": "Commande",
   "dossiers.kind.shipment": "Expédition",
-  "dossiers.status.open": "Ouvert",
-  "dossiers.status.in_preparation": "En préparation",
+  "dossiers.status.to_complete": "À compléter",
+  "dossiers.status.ready_for_review": "Prêt à vérifier",
+  "dossiers.status.waiting_customer": "En attente du client",
   "dossiers.status.ready_to_ship": "Prêt à expédier",
   "dossiers.status.shipped": "Expédié",
   "dossiers.status.closed": "Clôturé",
@@ -275,8 +276,8 @@ type DossierDictionary = Record<DossierMessageKey, string>;
 export const dossiersEn: DossierDictionary = {
   "nav.dossiers": "Files",
 
-  "dossiers.title": "Order and shipment files",
-  "dossiers.intro": "Keep together, for each order or shipment, the information, attachments, document checklist and actions to do. Only the information you have is needed.",
+  "dossiers.title": "Export order files",
+  "dossiers.intro": "One space per order, from reception to shipment: information, attached documents, received or missing documents, follow-ups and progress. Only the information you have is needed.",
   "dossiers.new": "Create a file",
   "dossiers.export": "Export to CSV",
   "dossiers.search": "Search",
@@ -309,8 +310,9 @@ export const dossiersEn: DossierDictionary = {
 
   "dossiers.kind.order": "Order",
   "dossiers.kind.shipment": "Shipment",
-  "dossiers.status.open": "Open",
-  "dossiers.status.in_preparation": "In preparation",
+  "dossiers.status.to_complete": "To complete",
+  "dossiers.status.ready_for_review": "Ready for review",
+  "dossiers.status.waiting_customer": "Waiting for customer",
   "dossiers.status.ready_to_ship": "Ready to ship",
   "dossiers.status.shipped": "Shipped",
   "dossiers.status.closed": "Closed",
@@ -544,8 +546,8 @@ export const dossiersEn: DossierDictionary = {
 export const dossiersAr: DossierDictionary = {
   "nav.dossiers": "الملفات",
 
-  "dossiers.title": "ملفات الطلبيات والشحنات",
-  "dossiers.intro": "اجمع لكل طلبية أو شحنة المعلومات والمرفقات وقائمة الوثائق والإجراءات المطلوبة. لا يلزم إلا ما لديك من معلومات.",
+  "dossiers.title": "ملفات طلبيات التصدير",
+  "dossiers.intro": "مساحة واحدة لكل طلبية، من استلامها حتى شحنها: المعلومات والوثائق المرفقة والوثائق المستلمة أو الناقصة ورسائل المتابعة والتقدّم. لا يلزم إلا ما لديك من معلومات.",
   "dossiers.new": "إنشاء ملف",
   "dossiers.export": "تصدير بصيغة CSV",
   "dossiers.search": "بحث",
@@ -578,8 +580,9 @@ export const dossiersAr: DossierDictionary = {
 
   "dossiers.kind.order": "طلبية",
   "dossiers.kind.shipment": "شحنة",
-  "dossiers.status.open": "مفتوح",
-  "dossiers.status.in_preparation": "قيد التحضير",
+  "dossiers.status.to_complete": "يجب استكماله",
+  "dossiers.status.ready_for_review": "جاهز للتحقق",
+  "dossiers.status.waiting_customer": "في انتظار العميل",
   "dossiers.status.ready_to_ship": "جاهز للشحن",
   "dossiers.status.shipped": "تم الشحن",
   "dossiers.status.closed": "مغلق",

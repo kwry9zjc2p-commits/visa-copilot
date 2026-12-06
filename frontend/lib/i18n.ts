@@ -1,5 +1,6 @@
 import { dossiersAr, dossiersEn, dossiersFr, type DossierMessageKey } from "./i18n-dossiers";
 import { uxAr, uxEn, uxFr, type UxMessageKey } from "./i18n-ux";
+import { ordersAr, ordersEn, ordersFr, type OrdersMessageKey } from "./i18n-orders";
 
 export type Locale = "fr" | "ar" | "en";
 export const locales: Locale[] = ["fr", "ar", "en"];
@@ -434,7 +435,7 @@ const fr = {
 } as const;
 
 type BaseKey = keyof typeof fr;
-export type MessageKey = BaseKey | DossierMessageKey | UxMessageKey;
+export type MessageKey = BaseKey | DossierMessageKey | UxMessageKey | OrdersMessageKey;
 type Dictionary = Record<BaseKey, string>;
 
 const en: Dictionary = {
@@ -1284,9 +1285,9 @@ const ar: Dictionary = {
 };
 
 export const messages: Record<Locale, Record<MessageKey, string>> = {
-  fr: { ...fr, ...dossiersFr, ...uxFr },
-  ar: { ...ar, ...dossiersAr, ...uxAr },
-  en: { ...en, ...dossiersEn, ...uxEn },
+  fr: { ...fr, ...dossiersFr, ...uxFr, ...ordersFr },
+  ar: { ...ar, ...dossiersAr, ...uxAr, ...ordersAr },
+  en: { ...en, ...dossiersEn, ...uxEn, ...ordersEn },
 };
 
 export type TranslationVars = Record<string, string | number>;

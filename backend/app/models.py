@@ -132,7 +132,7 @@ class Dossier(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     kind = Column(String, nullable=False, default="order")  # order | shipment
-    status = Column(String, nullable=False, default="open")
+    status = Column(String, nullable=False, default="to_complete")
     reference = Column(String(100), nullable=True, index=True)
     client_name = Column(String(200), nullable=True)
     client_contact = Column(String(200), nullable=True)

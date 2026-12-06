@@ -21,10 +21,14 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from .automation.catalog import EXPORT_DOCUMENTS, L, pick
-from .automation.engine import assess_date
+from .automation.engine import assess_date, extract_field
 
 KINDS = ("order", "shipment")
-STATUSES = ("open", "in_preparation", "ready_to_ship", "shipped", "closed", "cancelled")
+# Progress of an export order, from reception to shipment. Statuses are set by the user;
+# ``suggest_status`` only proposes one from the checklist and the fields, it never changes it.
+STATUSES = ("to_complete", "ready_for_review", "waiting_customer", "ready_to_ship", "shipped", "closed", "cancelled")
+DEFAULT_STATUS = "to_complete"
+LEGACY_STATUSES = {"open": "to_complete", "in_preparation": "to_complete"}  # values used before this version
 INCOTERMS = ("EXW", "FCA", "FAS", "FOB", "CFR", "CIF", "CPT", "CIP", "DAP", "DPU", "DDP")
 CHECK_STATUSES = ("present", "missing", "to_confirm")
 SOURCES = ("manual", "text", "document")
@@ -218,6 +222,42 @@ def manual_meta(document_id: str | None = None) -> dict[str, Any]:
         "reason": None,
         "updated_at": now().isoformat(),
     }
+
+
+# --------------------------------------------------------------------------- progress suggestion
+def suggest_status(status: str, checklist: list[dict[str, Any]], fields_to_review: list[str], empty_fields: list[str]) -> str | None:
+    """Suggest "to_complete" or "ready_for_review" while the order is still being put together.
+
+    Only a hint shown to the user: statuses past that stage (waiting for the customer, shipped…)
+    are decisions the application cannot infer, so nothing is suggested for them.
+    """
+    if status not in ("to_complete", "ready_for_review"):
+        return None
+    incomplete = (
+        not checklist
+        or any(item["status"] == "missing" for item in checklist)
+        or any(field in empty_fields for field in ("reference", "client_name"))
+    )
+    suggestion = "to_complete" if incomplete else "ready_for_review"
+    return suggestion if suggestion != status else None
+
+
+# --------------------------------------------------------------------------- import from pasted text
+TEXT_IMPORT_KEYS = ("order_number", "company", "contact_email", "products", "amounts", "incoterm", "destination", "deadline", "payment_terms")
+MAX_PASTED_CHARS = 20_000
+
+
+def analyse_pasted_text(text: str, lang: str) -> dict[str, Any]:
+    """Same deterministic extraction as the order automation, applied to text pasted by the user.
+
+    Nothing is called outside the server. Every value found is marked "to check": the user pasted
+    it to save typing, not to have it trusted without a look.
+    """
+    fields = []
+    for key in TEXT_IMPORT_KEYS:
+        field = extract_field(key, text[:MAX_PASTED_CHARS], lang)
+        fields.append({**field, "needs_review": True})
+    return {"fields": fields}
 
 
 # --------------------------------------------------------------------------- import from analysed text
@@ -447,8 +487,9 @@ EXPORT_LABELS = {
     "updated_at": L("Mis à jour le", "Updated on", "تاريخ التحديث"),
 }
 STATUS_LABELS = {
-    "open": L("Ouvert", "Open", "مفتوح"),
-    "in_preparation": L("En préparation", "In preparation", "قيد التحضير"),
+    "to_complete": L("À compléter", "To complete", "يجب استكماله"),
+    "ready_for_review": L("Prêt à vérifier", "Ready for review", "جاهز للتحقق"),
+    "waiting_customer": L("En attente du client", "Waiting for customer", "في انتظار العميل"),
     "ready_to_ship": L("Prêt à expédier", "Ready to ship", "جاهز للشحن"),
     "shipped": L("Expédié", "Shipped", "تم الشحن"),
     "closed": L("Clôturé", "Closed", "مغلق"),

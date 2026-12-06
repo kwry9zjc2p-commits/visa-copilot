@@ -19,7 +19,7 @@ export type DossierFormValues = {
 };
 export type FormError = { status: number; code?: string; field?: string; reason?: string };
 
-export function initialValues(fields?: DossierFields, items?: DossierItem[], kind: DossierKind = "order", status: DossierStatus = "open"): DossierFormValues {
+export function initialValues(fields?: DossierFields, items?: DossierItem[], kind: DossierKind = "order", status: DossierStatus = "to_complete"): DossierFormValues {
   const values = {} as Record<FieldKey, string>;
   for (const key of FIELD_KEYS) values[key] = fields?.[key] ?? "";
   return {

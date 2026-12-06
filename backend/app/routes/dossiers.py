@@ -28,7 +28,7 @@ router = APIRouter(prefix="/api/dossiers", tags=["dossiers"])
 # --------------------------------------------------------------------------- payloads
 class DossierCreate(BaseModel):
     kind: str = "order"
-    status: str = "open"
+    status: str = rules.DEFAULT_STATUS
     fields: dict[str, Any] = Field(default_factory=dict)
     items: list[dict[str, Any]] | None = None
     document_sources: dict[str, str] = Field(default_factory=dict)
@@ -74,6 +74,11 @@ class ChecklistPreset(BaseModel):
 
 class RunImport(BaseModel):
     run_id: int
+
+
+class TextImport(BaseModel):
+    text: str = Field(min_length=1, max_length=rules.MAX_PASTED_CHARS)
+    kind: str = "order"
 
 
 class DraftQueue(BaseModel):
@@ -137,6 +142,7 @@ def serialize(db: Session, dossiers: list[Dossier], lang: str) -> list[dict[str,
     ids = [d.id for d in dossiers]
     checklists: dict[int, list[dict[str, Any]]] = defaultdict(list)
     documents: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    follow_ups: dict[int, dict[str, Any]] = defaultdict(lambda: {"pending": 0, "to_send": 0, "done": 0, "last_done_at": None})
     if ids:
         for item in db.query(ChecklistItem).filter(ChecklistItem.dossier_id.in_(ids)).order_by(ChecklistItem.position, ChecklistItem.id):
             checklists[item.dossier_id].append(checklist_dict(item))
@@ -148,6 +154,18 @@ def serialize(db: Session, dossiers: list[Dossier], lang: str) -> list[dict[str,
         )
         for link, document in rows:
             documents[link.dossier_id].append(document_dict(document, link.added_at))
+        # Follow-ups: drafts linked to the dossier. "done" only when the user said they sent it.
+        for action in db.query(PendingAction).filter(PendingAction.dossier_id.in_(ids), PendingAction.action_type == "send_email"):
+            entry = follow_ups[action.dossier_id]
+            if action.execution == "done_manually" and action.done_at:
+                entry["done"] += 1
+                done_at = iso(action.done_at)
+                if not entry["last_done_at"] or done_at > entry["last_done_at"]:
+                    entry["last_done_at"] = done_at
+            elif action.status == "pending":
+                entry["pending"] += 1
+            elif action.status == "approved":
+                entry["to_send"] += 1
     result = []
     for dossier in dossiers:
         meta = load(dossier.field_meta, {})
@@ -156,17 +174,21 @@ def serialize(db: Session, dossiers: list[Dossier], lang: str) -> list[dict[str,
         to_review = [key for key, m in meta.items() if m.get("needs_review") or m.get("candidates")]
         if any(item.get("needs_review") for item in items):
             to_review.append("items")
+        empty = [key for key in rules.TRACKED_EMPTY if not fields.get(key) and key not in to_review]
+        status = rules.LEGACY_STATUSES.get(dossier.status, dossier.status)
         result.append({
             "id": dossier.id,
             "kind": dossier.kind,
-            "status": dossier.status,
+            "status": status,
+            "suggested_status": rules.suggest_status(status, checklists[dossier.id], to_review, empty),
+            "follow_ups": dict(follow_ups[dossier.id]),
             "fields": fields,
             "field_meta": meta,
             "items": items,
             "checklist": checklists[dossier.id],
             "documents": documents[dossier.id],
             "fields_to_review": to_review,
-            "empty_fields": [key for key in rules.TRACKED_EMPTY if not fields.get(key) and key not in to_review],
+            "empty_fields": empty,
             "checklist_open": sum(1 for item in checklists[dossier.id] if item["status"] != "present"),
             "version": dossier.version,
             "source_run_id": dossier.source_run_id,
@@ -442,7 +464,7 @@ def create_from_run(payload: RunImport, lang: str = Depends(lang_param), db: Ses
     checklist = rules.checklist_from_run_output(output)
     if not values and not meta and not items and not checklist:
         raise fail(422, "nothing_to_import")
-    dossier = Dossier(user_id=user.id, kind="shipment" if checklist and not values else "order", status="open",
+    dossier = Dossier(user_id=user.id, kind="shipment" if checklist and not values else "order", status=rules.DEFAULT_STATUS,
                       version=1, source_run_id=run.id, field_meta=json.dumps(meta, ensure_ascii=False),
                       items=json.dumps(items, ensure_ascii=False))
     for key, value in values.items():
@@ -458,15 +480,9 @@ def create_from_run(payload: RunImport, lang: str = Depends(lang_param), db: Ses
     return one(db, dossier, lang)
 
 
-@router.post("/{dossier_id}/import-run")
-def import_run(dossier_id: int, payload: RunImport, lang: str = Depends(lang_param), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """Complete an existing dossier: only empty fields are filled, manual entries are never overwritten."""
-    dossier = editable(db, user, dossier_id)
-    run = db.query(AutomationRun).filter(AutomationRun.id == payload.run_id, AutomationRun.user_id == user.id).first()
-    if not run:
-        raise fail(404, "run_not_found")
-    output = load(run.output, {})
-    values, new_meta, new_items = rules.from_run_output(output, run.id)
+def merge_output(db: Session, dossier: Dossier, output: dict[str, Any], run_id: int | None, lang: str) -> tuple[list[str], list[dict[str, Any]]]:
+    """Fill only empty fields from an analysis result; manual entries are never overwritten."""
+    values, new_meta, new_items = rules.from_run_output(output, run_id)
     meta = load(dossier.field_meta, {})
     filled, conflicts = [], []
     for key, entry in new_meta.items():
@@ -500,6 +516,48 @@ def import_run(dossier_id: int, payload: RunImport, lang: str = Depends(lang_par
             filled.append(f"checklist:{doc_type}")
     dossier.field_meta = json.dumps(meta, ensure_ascii=False)
     dossier.items = json.dumps(items, ensure_ascii=False)
+    return filled, conflicts
+
+
+@router.post("/from-text")
+def create_from_text(payload: TextImport, lang: str = Depends(lang_param), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """New order file from pasted order text (e-mail, PO…). The text itself is not stored."""
+    check_limit(db, user)
+    dossier = Dossier(user_id=user.id, version=1)
+    set_kind_status(dossier, payload.kind, rules.DEFAULT_STATUS)
+    db.add(dossier)
+    db.flush()
+    filled, _ = merge_output(db, dossier, rules.analyse_pasted_text(payload.text, lang), None, lang)
+    if not filled:
+        db.rollback()
+        raise fail(422, "nothing_to_import")
+    audit(db, user, "dossier.created", "dossier", dossier.id, "from_text")
+    db.commit()
+    db.refresh(dossier)
+    return {"dossier": one(db, dossier, lang), "filled": filled, "conflicts": []}
+
+
+@router.post("/{dossier_id}/import-text")
+def import_text(dossier_id: int, payload: TextImport, lang: str = Depends(lang_param), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Complete an existing file from pasted text: empty fields only, differences listed as conflicts."""
+    dossier = editable(db, user, dossier_id)
+    filled, conflicts = merge_output(db, dossier, rules.analyse_pasted_text(payload.text, lang), None, lang)
+    touch(dossier)
+    audit(db, user, "dossier.imported", "dossier", dossier.id, "text")
+    db.commit()
+    db.refresh(dossier)
+    return {"dossier": one(db, dossier, lang), "filled": filled, "conflicts": conflicts}
+
+
+@router.post("/{dossier_id}/import-run")
+def import_run(dossier_id: int, payload: RunImport, lang: str = Depends(lang_param), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Complete an existing dossier: only empty fields are filled, manual entries are never overwritten."""
+    dossier = editable(db, user, dossier_id)
+    run = db.query(AutomationRun).filter(AutomationRun.id == payload.run_id, AutomationRun.user_id == user.id).first()
+    if not run:
+        raise fail(404, "run_not_found")
+    output = load(run.output, {})
+    filled, conflicts = merge_output(db, dossier, output, run.id, lang)
     touch(dossier)
     audit(db, user, "dossier.imported", "dossier", dossier.id, f"run:{run.id}")
     db.commit()

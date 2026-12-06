@@ -64,6 +64,18 @@ export default function DossiersPage() {
         </>}
       />
 
+      <section aria-labelledby="order-steps-title" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+        <h2 id="order-steps-title" className="text-base font-semibold text-slate-950">{t("orders.steps.title")}</h2>
+        <ol className="mt-3 grid gap-3 text-sm text-slate-700 sm:grid-cols-3">
+          {([1, 2, 3] as const).map((n) => (
+            <li key={n} className="flex gap-3">
+              <span aria-hidden="true" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-50 font-semibold text-blue-800">{n}</span>
+              <span>{t(`orders.steps.${n}`)}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
       <section className="card space-y-4" aria-label={t("dossiers.search")}>
         <form role="search" onSubmit={submitSearch} className="flex flex-col gap-2 sm:flex-row">
           <label htmlFor="dossier-search" className="sr-only">{t("dossiers.search")}</label>
@@ -136,6 +148,8 @@ export default function DossiersPage() {
                   {dossier.fields_to_review.length > 0 && <span className="font-medium text-amber-900">{t("dossiers.item.review", { count: dossier.fields_to_review.length })}</span>}
                   {dossier.checklist_open > 0 && <span>{t("dossiers.item.missing", { count: dossier.checklist_open })}</span>}
                   <span>{t("dossiers.item.docs", { count: dossier.documents.length })}</span>
+                  {dossier.follow_ups && dossier.follow_ups.pending + dossier.follow_ups.to_send > 0 && <span>{t("orders.list.followUpsOpen", { count: dossier.follow_ups.pending + dossier.follow_ups.to_send })}</span>}
+                  {dossier.follow_ups?.last_done_at && <span>{t("orders.list.lastFollowUp", { date: formatDateTime(dossier.follow_ups.last_done_at) })}</span>}
                   {dossier.updated_at && <span>{t("dossiers.item.updated", { date: formatDateTime(dossier.updated_at) })}</span>}
                 </p>
               </li>

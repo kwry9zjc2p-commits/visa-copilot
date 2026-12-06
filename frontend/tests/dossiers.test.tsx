@@ -45,7 +45,7 @@ const EMPTY_FIELDS = {
 };
 function dossier(over: Record<string, unknown> = {}) {
   return {
-    id: 5, kind: "order", status: "open", fields: { ...EMPTY_FIELDS, reference: "CMD-TEST-001", client_name: "Client Fictif SARL" },
+    id: 5, kind: "order", status: "to_complete", fields: { ...EMPTY_FIELDS, reference: "CMD-TEST-001", client_name: "Client Fictif SARL" },
     field_meta: { reference: { source: "manual", confirmed: true }, client_name: { source: "manual", confirmed: true } },
     items: [], checklist: [], documents: [], fields_to_review: [], empty_fields: [], checklist_open: 0, version: 3,
     source_run_id: null, archived_at: null, created_at: "2027-01-02T10:00:00Z", updated_at: "2027-01-02T10:00:00Z", actions: [],
@@ -83,6 +83,7 @@ describe("New dossier", () => {
   it("creates a dossier with only the known fields and shows field errors", async () => {
     setRoutes([{ method: "POST", path: "/api/dossiers", status: 422, body: { detail: { code: "invalid_field", field: "total_amount", reason: "ambiguous_number" } } }]);
     renderWithProviders(<NewDossierPage />);
+    fireEvent.click(screen.getByRole("radio", { name: "Saisir manuellement" }));
     fireEvent.change(screen.getByLabelText(/Référence de commande/), { target: { value: "CMD-TEST-002" } });
     fireEvent.change(screen.getByLabelText(/Montant total/), { target: { value: "1,500" } });
     fireEvent.click(screen.getByRole("button", { name: "Créer le dossier" }));

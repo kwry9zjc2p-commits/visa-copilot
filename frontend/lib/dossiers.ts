@@ -4,8 +4,15 @@ import type { PendingAction } from "./automations";
 
 export type DossierKind = "order" | "shipment";
 export const DOSSIER_KINDS: DossierKind[] = ["order", "shipment"];
-export type DossierStatus = "open" | "in_preparation" | "ready_to_ship" | "shipped" | "closed" | "cancelled";
-export const DOSSIER_STATUSES: DossierStatus[] = ["open", "in_preparation", "ready_to_ship", "shipped", "closed", "cancelled"];
+/** Progress of an export order, from reception to shipment. Always chosen by the user. */
+export type DossierStatus = "to_complete" | "ready_for_review" | "waiting_customer" | "ready_to_ship" | "shipped" | "closed" | "cancelled";
+export const DOSSIER_STATUSES: DossierStatus[] = ["to_complete", "ready_for_review", "waiting_customer", "ready_to_ship", "shipped", "closed", "cancelled"];
+/** Statuses after which a follow-up or a progress hint is no longer relevant. */
+export const FINAL_STATUSES: DossierStatus[] = ["shipped", "closed", "cancelled"];
+export const MAX_PASTED_CHARS = 20_000;
+/** Drafts linked to the dossier. "done" counts only follow-ups the user marked as sent themself. */
+export type FollowUps = { pending: number; to_send: number; done: number; last_done_at: string | null };
+export type ImportResult = { dossier: Dossier; filled: string[]; conflicts: { field: string; current: string | null; found: string | null }[] };
 export const INCOTERMS = ["EXW", "FCA", "FAS", "FOB", "CFR", "CIF", "CPT", "CIP", "DAP", "DPU", "DDP"];
 export type CheckStatus = "present" | "missing" | "to_confirm";
 export const CHECK_STATUSES: CheckStatus[] = ["present", "missing", "to_confirm"];
@@ -77,6 +84,8 @@ export type Dossier = {
   fields_to_review: string[];
   empty_fields: string[];
   checklist_open: number;
+  suggested_status?: DossierStatus | null;
+  follow_ups?: FollowUps;
   version: number;
   source_run_id: number | null;
   archived_at: string | null;

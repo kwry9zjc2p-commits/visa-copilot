@@ -78,7 +78,7 @@ def test_requires_authentication():
 def test_create_with_no_information_is_allowed():
     client = make_client()
     dossier = create(client)
-    assert dossier["status"] == "open" and dossier["version"] == 1
+    assert dossier["status"] == "to_complete" and dossier["version"] == 1
     assert all(value is None for value in dossier["fields"].values())
     assert dossier["items"] == [] and dossier["field_meta"] == {}
     assert "reference" in dossier["empty_fields"]
@@ -87,7 +87,7 @@ def test_create_with_no_information_is_allowed():
 def test_create_full_dossier_and_manual_provenance():
     client = make_client()
     res = client.post("/api/dossiers", json={
-        "kind": "shipment", "status": "in_preparation",
+        "kind": "shipment", "status": "ready_for_review",
         "fields": {"reference": "CMD-2027-001", "client_name": "Société Fictive SARL", "order_date": "2027-01-10",
                    "incoterm": "fob", "incoterm_place": "Radès", "currency": "eur", "total_amount": "12 500,00",
                    "destination": "Marseille, France"},
@@ -158,7 +158,7 @@ def test_search_filters_and_pagination():
     # LIKE wildcards typed by the user are literal.
     assert client.get("/api/dossiers?q=%25").json()["total"] == 0
     assert client.get("/api/dossiers?q=_").json()["total"] == 0
-    assert client.get("/api/dossiers?status=open").json()["total"] == 25
+    assert client.get("/api/dossiers?status=to_complete").json()["total"] == 25
     assert client.get("/api/dossiers?status=bad").status_code == 422
     assert client.get("/api/dossiers?page_size=500").status_code == 422
 
@@ -418,4 +418,4 @@ def test_csv_export_accents_arabic_columns_and_injection():
     assert client.get("/api/dossiers/export.csv?columns=reference,password").status_code == 422
     assert client.get("/api/dossiers/export.csv?separator=|").status_code == 422
     en = client.get("/api/dossiers/export.csv?columns=status&lang=en").content.decode("utf-8-sig")
-    assert en.splitlines()[0] == "Status" and "Open" in en
+    assert en.splitlines()[0] == "Status" and "To complete" in en

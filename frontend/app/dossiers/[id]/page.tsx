@@ -7,6 +7,8 @@ import { ActionStateBadge, AnalysisBadge, CheckBadge, DossierStatusBadge, Source
 import { DossierForm, changedFields, initialValues, itemsChanged, itemsPayload, type FormError } from "../../../components/DossierForm";
 import { FileUpload } from "../../../components/FileUpload";
 import { Loader } from "../../../components/Loader";
+import { OrderProgress } from "../../../components/OrderProgress";
+import { PasteOrderText } from "../../../components/PasteOrderText";
 import { DraftView } from "../../../components/RunResult";
 import { ErrorState, Icon } from "../../../components/ui";
 import { useLocale } from "../../../context/LocaleContext";
@@ -53,6 +55,7 @@ function InfoSection({ dossier, onChange, reload, t }: { dossier: Dossier; onCha
   const [error, setError] = useState<FormError | null>(null);
   const [notice, setNotice] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [pasting, setPasting] = useState(false);
   const readOnly = Boolean(dossier.archived_at);
   const docName = (id?: string | null) => dossier.documents.find((d) => d.id === id)?.filename;
 
@@ -111,8 +114,20 @@ function InfoSection({ dossier, onChange, reload, t }: { dossier: Dossier; onCha
     <Section
       id="info"
       title={t("dossiers.info.title")}
-      actions={!readOnly && <button type="button" className="btn-secondary" onClick={() => setEditing(true)}>{t("dossiers.info.edit")}</button>}
+      actions={!readOnly && (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-secondary" aria-expanded={pasting} aria-controls="paste-order" onClick={() => setPasting((v) => !v)}>
+            {pasting ? t("orders.paste.close") : t("orders.paste.toggle")}
+          </button>
+          <button type="button" className="btn-secondary" onClick={() => setEditing(true)}>{t("dossiers.info.edit")}</button>
+        </div>
+      )}
     >
+      {!readOnly && pasting && (
+        <div id="paste-order" className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <PasteOrderText dossierId={dossier.id} onDone={(result) => onChange(result.dossier)} />
+        </div>
+      )}
       {notice && <p role="status" className="alert-warning text-sm">{notice}</p>}
       {!readOnly && reviewable.length > 1 && (
         <button type="button" className="btn-secondary text-sm" disabled={confirming !== null} onClick={() => confirm(reviewable)}>
@@ -461,7 +476,7 @@ function ActionsSection({ dossier, t }: { dossier: Dossier; t: Translate }) {
   const { formatDateTime } = useLocale();
   const actions = dossier.actions ?? [];
   return (
-    <Section id="actions" title={t("dossiers.actions.title")} actions={actions.length > 0 && <Link href="/approvals" className="link text-sm">{t("dossiers.actions.link")}</Link>}>
+    <Section id="actions" title={t("dossiers.actions.title")} actions={actions.length > 0 && <Link href="/approvals" className="link inline-flex min-h-11 items-center text-sm">{t("dossiers.actions.link")}</Link>}>
       {actions.length === 0 ? <p className="text-sm text-slate-600">{t("dossiers.actions.empty")}</p> : (
         <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200">
           {actions.map((a) => (
@@ -580,6 +595,7 @@ export default function DossierPage() {
       {dossier.archived_at && <p className="alert-warning text-sm">{t("dossiers.detail.archivedNotice")}</p>}
       {dossier.fields_to_review.length > 0 && <p className="alert-warning flex items-start gap-2 text-sm"><Icon name="alert" className="mt-0.5 h-4 w-4" />{t("dossiers.detail.reviewNotice", { fields: reviewLabels })}</p>}
 
+      <OrderProgress dossier={dossier} onChange={setDossier} reload={load} />
       <InfoSection dossier={dossier} onChange={setDossier} reload={load} t={t} />
       <ChecklistSection dossier={dossier} onChange={setDossier} t={t} />
       <DocumentsSection dossier={dossier} onChange={setDossier} t={t} />
