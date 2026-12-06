@@ -10,6 +10,7 @@ import { APP_NAME, type Locale } from "../lib/i18n";
 
 const navigation = [
   { href: "/", key: "nav.home" },
+  { href: "/dossiers", key: "nav.dossiers" },
   { href: "/approvals", key: "nav.approvals" },
   { href: "/activity", key: "nav.activity" },
   { href: "/documents", key: "nav.documents" },

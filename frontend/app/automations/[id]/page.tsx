@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import { CreateDossierFromRun } from "../../../components/CreateDossierFromRun";
 import { Loader } from "../../../components/Loader";
 import { RunResult } from "../../../components/RunResult";
 import { ErrorState, Icon, StatusBadge } from "../../../components/ui";
@@ -286,6 +287,7 @@ function TestPanel({ automation, limit, onTested, t, locale }: { automation: Aut
             <span className="text-sm text-slate-600">{t("test.preview")}</span>
           </div>
           <RunResult output={run.output} headingLevel={4} />
+          <CreateDossierFromRun runId={run.id} />
         </div>
       )}
     </Section>
@@ -482,6 +484,7 @@ function ControlPanel({ automation, limit, onChange, t, locale }: { automation: 
           </p>
           <h3 className="font-semibold text-slate-950">{t("run.result")}</h3>
           <RunResult output={lastRun.output} headingLevel={4} />
+          <CreateDossierFromRun runId={lastRun.id} />
         </div>
       )}
     </Section>

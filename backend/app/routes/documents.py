@@ -4,10 +4,11 @@ import os
 import uuid
 import magic
 import re
+from datetime import timezone
 from pydantic import BaseModel
 from typing import Optional
 from ..database import get_db
-from ..models import User, Document
+from ..models import User, Document, DossierDocument, ChecklistItem
 from ..auth import get_current_user
 from ..storage import save_file, delete_file
 from ..ocr import extract_text, OCRUnavailableError
@@ -91,6 +92,18 @@ async def read_upload_limited(file: UploadFile) -> bytes:
     return bytes(content)
 
 
+def doc_dict(doc: Document, dossier_ids: list[int]) -> dict:
+    created = doc.created_at
+    if created is not None and created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return {
+        "id": doc.id, "filename": doc.filename, "mime_type": doc.mime_type, "size": doc.size,
+        "uploaded_at": created.isoformat() if created else None,
+        "analysis_status": doc.analysis_status or "not_analyzed",
+        "dossier_ids": sorted(dossier_ids),
+    }
+
+
 @router.post("/upload")
 async def upload(
     file: UploadFile = File(...),
@@ -123,7 +136,7 @@ async def upload(
     db.add(doc)
     db.commit()
     db.refresh(doc)
-    return {"id": doc.id, "filename": doc.filename, "mime_type": doc.mime_type, "size": doc.size}
+    return doc_dict(doc, [])
 
 
 @router.post("/quality/{doc_id}")
@@ -157,9 +170,17 @@ def analyze(
     try:
         text = extract_text(doc.storage_path)
     except OCRUnavailableError as exc:
+        # Recorded so the document shows "Analyse indisponible" instead of a silent failure.
+        doc.analysis_status = "unavailable"
+        db.commit()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     if not text.strip():
+        doc.analysis_status = "no_text"
+        db.commit()
         raise HTTPException(422, "Aucun texte lisible n’a été extrait. Vérifiez la qualité du fichier.")
+    # Text-based extraction is always indicative: the result must be checked manually.
+    doc.analysis_status = "needs_review"
+    db.commit()
 
     fields = [parse_field(field, text) for field in ALLOWED_FIELDS]
     unread = [field.field for field in fields if field.value is None]
@@ -181,6 +202,8 @@ def delete(
     doc = db.query(Document).filter(Document.id == doc_id, Document.user_id == user.id).first()
     if not doc:
         raise HTTPException(404, "Document non trouvé")
+    db.query(ChecklistItem).filter(ChecklistItem.document_id == doc.id).update({ChecklistItem.document_id: None}, synchronize_session=False)
+    db.query(DossierDocument).filter(DossierDocument.document_id == doc.id).delete(synchronize_session=False)
     delete_file(doc.storage_path)
     db.delete(doc)
     db.commit()
@@ -190,7 +213,9 @@ def delete(
 @router.get("/")
 def list_docs(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     docs = db.query(Document).filter(Document.user_id == user.id).order_by(Document.created_at.desc()).all()
-    return [
-        {"id": doc.id, "filename": doc.filename, "mime_type": doc.mime_type, "size": doc.size}
-        for doc in docs
-    ]
+    links: dict[str, list[int]] = {}
+    if docs:
+        rows = db.query(DossierDocument.document_id, DossierDocument.dossier_id).filter(DossierDocument.document_id.in_([d.id for d in docs]))
+        for document_id, dossier_id in rows:
+            links.setdefault(document_id, []).append(dossier_id)
+    return [doc_dict(doc, links.get(doc.id, [])) for doc in docs]

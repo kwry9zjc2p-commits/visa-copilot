@@ -1,3 +1,5 @@
+import { dossiersAr, dossiersEn, dossiersFr, type DossierMessageKey } from "./i18n-dossiers";
+
 export type Locale = "fr" | "ar" | "en";
 export const locales: Locale[] = ["fr", "ar", "en"];
 export const defaultLocale: Locale = "fr";
@@ -284,7 +286,7 @@ const fr = {
   "approvals.values": "Valeurs proposées",
 
   "activity.title": "Historique",
-  "activity.intro": "Toutes les opérations effectuées sur vos automatisations. Le contenu des textes traités n’y est pas conservé.",
+  "activity.intro": "Toutes les opérations effectuées sur vos automatisations, dossiers et actions. Le contenu des textes traités n’y est pas conservé.",
   "activity.empty": "Aucune opération enregistrée.",
   "activity.error": "Impossible de charger l’historique pour le moment.",
   "activity.profile.sector_changed": "Activité modifiée",
@@ -430,8 +432,9 @@ const fr = {
   "login.mfa.error.invalid": "Code invalide ou expiré. Vérifiez-le puis réessayez.",
 } as const;
 
-export type MessageKey = keyof typeof fr;
-type Dictionary = Record<MessageKey, string>;
+type BaseKey = keyof typeof fr;
+export type MessageKey = BaseKey | DossierMessageKey;
+type Dictionary = Record<BaseKey, string>;
 
 const en: Dictionary = {
   "common.loading": "Loading…",
@@ -710,7 +713,7 @@ const en: Dictionary = {
   "approvals.values": "Proposed values",
 
   "activity.title": "History",
-  "activity.intro": "Every operation on your automations. The content of processed texts is not kept here.",
+  "activity.intro": "Every operation on your automations, files and actions. The content of processed texts is not kept here.",
   "activity.empty": "No operation recorded.",
   "activity.error": "The history could not be loaded right now.",
   "activity.profile.sector_changed": "Business changed",
@@ -1133,7 +1136,7 @@ const ar: Dictionary = {
   "approvals.values": "القيم المقترحة",
 
   "activity.title": "السجلّ",
-  "activity.intro": "جميع العمليات التي أُجريت على عمليات الأتمتة. لا يُحتفظ هنا بمحتوى النصوص المعالجة.",
+  "activity.intro": "جميع العمليات التي أُجريت على عمليات الأتمتة والملفات والإجراءات. لا يُحتفظ هنا بمحتوى النصوص المعالجة.",
   "activity.empty": "لا توجد عمليات مسجّلة.",
   "activity.error": "تعذّر تحميل السجلّ حاليًا.",
   "activity.profile.sector_changed": "تم تغيير النشاط",
@@ -1279,7 +1282,11 @@ const ar: Dictionary = {
   "login.mfa.error.invalid": "الرمز غير صالح أو منتهي الصلاحية. تحقّق منه ثم أعد المحاولة.",
 };
 
-export const messages: Record<Locale, Dictionary> = { fr, ar, en };
+export const messages: Record<Locale, Record<MessageKey, string>> = {
+  fr: { ...fr, ...dossiersFr },
+  ar: { ...ar, ...dossiersAr },
+  en: { ...en, ...dossiersEn },
+};
 
 export type TranslationVars = Record<string, string | number>;
 

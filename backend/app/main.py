@@ -6,18 +6,51 @@ from .database import Base, SessionLocal, engine
 from . import models
 from .retention import purge_expired
 from .security import csrf_violation
-from .routes import documents, auth, admin, mfa, automations
+from .routes import documents, auth, admin, mfa, automations, dossiers
 import os
 import time
 
 Base.metadata.create_all(bind=engine)
 
 
+PENDING_ACTION_NEW_COLUMNS = {"dossier_id": "INTEGER", "done_at": "TIMESTAMP", "done_by": "INTEGER"}
+
+
+def _migrate_pending_actions(connection, inspector, existing: set[str]) -> None:
+    """Dossier actions have no automation/run: relax NOT NULL and add the new columns, keeping every row."""
+    not_null = {c["name"] for c in inspector.get_columns("pending_actions") if not c["nullable"]}
+    needs_relax = bool({"automation_id", "run_id"} & not_null)
+    if needs_relax and connection.dialect.name == "sqlite":
+        # SQLite cannot drop a NOT NULL constraint: rebuild the table and copy all rows.
+        for index in inspector.get_indexes("pending_actions"):
+            connection.execute(text(f'DROP INDEX IF EXISTS "{index["name"]}"'))
+        connection.execute(text("ALTER TABLE pending_actions RENAME TO pending_actions_old"))
+        models.PendingAction.__table__.create(connection)
+        shared = ", ".join(sorted(existing))
+        connection.execute(text(f"INSERT INTO pending_actions ({shared}) SELECT {shared} FROM pending_actions_old"))
+        connection.execute(text("DROP TABLE pending_actions_old"))
+        return
+    if needs_relax:
+        connection.execute(text("ALTER TABLE pending_actions ALTER COLUMN automation_id DROP NOT NULL"))
+        connection.execute(text("ALTER TABLE pending_actions ALTER COLUMN run_id DROP NOT NULL"))
+    for name, sql_type in PENDING_ACTION_NEW_COLUMNS.items():
+        if connection.dialect.name == "postgresql" and sql_type == "TIMESTAMP":
+            sql_type = "TIMESTAMP WITH TIME ZONE"
+        if name not in existing:
+            connection.execute(text(f"ALTER TABLE pending_actions ADD COLUMN {name} {sql_type}"))
+
+
 def run_light_migrations(bind=engine) -> None:
     """Add columns introduced after a database was created (no migration tool in this project)."""
     with bind.begin() as connection:
         inspector = inspect(connection)
-        columns = {table: {c["name"] for c in inspector.get_columns(table)} for table in ("users", "automations", "automation_runs")}
+        columns = {
+            table: {c["name"] for c in inspector.get_columns(table)}
+            for table in ("users", "automations", "automation_runs", "documents", "pending_actions")
+        }
+        if "analysis_status" not in columns["documents"]:
+            connection.execute(text("ALTER TABLE documents ADD COLUMN analysis_status VARCHAR NOT NULL DEFAULT 'not_analyzed'"))
+        _migrate_pending_actions(connection, inspector, columns["pending_actions"])
         if "business_sector" not in columns["users"]:
             connection.execute(text("ALTER TABLE users ADD COLUMN business_sector VARCHAR"))
         if "mfa_last_step" not in columns["users"]:
@@ -119,6 +152,7 @@ app.include_router(mfa.router)
 app.include_router(documents.router)
 app.include_router(admin.router)
 app.include_router(automations.router)
+app.include_router(dossiers.router)
 
 
 @app.get("/")

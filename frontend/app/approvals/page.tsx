@@ -1,16 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { ActionStateBadge } from "../../components/DossierBits";
 import { Loader } from "../../components/Loader";
 import { DraftView } from "../../components/RunResult";
 import { EmptyState, ErrorState, Icon, PageHeader } from "../../components/ui";
 import { useLocale } from "../../context/LocaleContext";
 import { useToast } from "../../context/ToastContext";
-import { api, post, type PendingAction } from "../../lib/automations";
-import { errorKeyForResult } from "../../lib/errors";
+import { actionState, api, post, type PendingAction } from "../../lib/automations";
+import { downloadDraft, patch } from "../../lib/dossiers";
+import { errorKeyForResult, reasonKey } from "../../lib/errors";
 
-type Filter = "pending" | "all";
+type Filter = "pending" | "todo" | "done" | "rejected" | "all";
+const FILTERS: Filter[] = ["pending", "todo", "done", "rejected", "all"];
+const EMPTY_KEY: Record<Filter, string> = {
+  pending: "approvals.empty", todo: "approvals.emptyTodo", done: "approvals.emptyDone", rejected: "approvals.emptyRejected", all: "approvals.emptyAll",
+};
 
 function formatValue(value: unknown): string {
   if (Array.isArray(value)) return value.join(" · ");
@@ -18,40 +24,102 @@ function formatValue(value: unknown): string {
   return String(value);
 }
 
-function ActionCard({ action, onDecided }: { action: PendingAction; onDecided: (a: PendingAction) => void }) {
+function EditDraft({ action, onSaved, onCancel }: { action: PendingAction; onSaved: (a: PendingAction) => void; onCancel: () => void }) {
+  const { t } = useLocale();
+  const { showToast } = useToast();
+  const [to, setTo] = useState(action.payload.to ?? "");
+  const [subject, setSubject] = useState(action.payload.subject ?? "");
+  const [body, setBody] = useState(action.payload.body ?? "");
+  const [error, setError] = useState<{ field?: string; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const result = await api<PendingAction>(`/api/actions/${action.id}`, patch({ to, subject, body }));
+    setBusy(false);
+    if (!result.ok) {
+      const reason = reasonKey(result.reason);
+      setError({ field: result.field, text: reason ? t(reason) : t(errorKeyForResult(result)) });
+      return;
+    }
+    showToast(t("approvals.edit.saved"), "success");
+    onSaved(result.data);
+  }
+
+  const err = (field: string) => (error?.field === field ? error.text : "");
+  return (
+    <form onSubmit={save} noValidate className="space-y-3 rounded-xl border border-slate-200 p-4">
+      {error && !error.field && <p role="alert" className="field-error">{error.text}</p>}
+      {([["to", to, setTo], ["subject", subject, setSubject]] as const).map(([name, value, set]) => (
+        <div key={name}>
+          <label htmlFor={`edit-${action.id}-${name}`} className="field-label">{t(`approvals.edit.${name}`)}</label>
+          <input id={`edit-${action.id}-${name}`} className="input" dir={name === "to" ? "ltr" : "auto"} maxLength={name === "to" ? 200 : 300} value={value} aria-invalid={Boolean(err(name))} onChange={(e) => set(e.target.value)} />
+          {err(name) && <p role="alert" className="field-error">{err(name)}</p>}
+        </div>
+      ))}
+      <div>
+        <label htmlFor={`edit-${action.id}-body`} className="field-label">{t("approvals.edit.body")}</label>
+        <textarea id={`edit-${action.id}-body`} rows={10} className="input" dir="auto" maxLength={10000} value={body} aria-invalid={Boolean(err("body"))} onChange={(e) => setBody(e.target.value)} />
+        {err("body") && <p role="alert" className="field-error">{err("body")}</p>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy}>{t("approvals.edit.save")}</button>
+        <button type="button" className="btn-secondary" disabled={busy} onClick={onCancel}>{t("common.cancel")}</button>
+      </div>
+    </form>
+  );
+}
+
+function ActionCard({ action, onChanged }: { action: PendingAction; onChanged: (a: PendingAction) => void }) {
   const { t, formatDateTime } = useLocale();
   const { showToast } = useToast();
-  const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
+  const [busy, setBusy] = useState<"approve" | "reject" | "complete" | null>(null);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [confirmDone, setConfirmDone] = useState(false);
 
-  async function decide(decision: "approve" | "reject") {
-    setBusy(decision);
+  async function act(kind: "approve" | "reject" | "complete") {
+    setBusy(kind);
     setError("");
-    const result = await api<PendingAction>(`/api/actions/${action.id}/${decision}`, post());
+    const result = await api<PendingAction>(`/api/actions/${action.id}/${kind}`, post());
     setBusy(null);
     if (!result.ok) { setError(t(errorKeyForResult(result))); return; }
-    showToast(t(decision === "approve" ? "approvals.toast.approved" : "approvals.toast.rejected"), "success");
-    onDecided({ ...action, ...result.data, automation_name: action.automation_name });
+    setConfirmDone(false);
+    showToast(t(kind === "approve" ? "approvals.toast.approved" : kind === "reject" ? "approvals.toast.rejected" : "approvals.toast.done"), "success");
+    onChanged(result.data);
   }
 
   const p = action.payload;
-  const statusTone = action.status === "pending" ? "badge-review" : action.status === "approved" ? "badge-ok" : "bg-slate-100 text-slate-700";
+  const state = actionState(action);
+  const title = p.kind ? t(`dossiers.drafts.kind.${p.kind}`) : p.label;
   return (
     <li className="card space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-0.5">
-          <h2 className="font-semibold text-slate-950">{p.label}</h2>
+          <h2 className="font-semibold text-slate-950">{title}</h2>
           <p className="text-sm text-slate-600">
-            <Link href={`/automations/${action.automation_id}`} className="link">{t("approvals.from", { name: action.automation_name ?? `#${action.automation_id}` })}</Link>
+            {action.dossier_id ? (
+              <Link href={`/dossiers/${action.dossier_id}`} className="link">{t("approvals.dossier", { ref: action.dossier_reference ?? `#${action.dossier_id}` })}</Link>
+            ) : action.automation_id ? (
+              <Link href={`/automations/${action.automation_id}`} className="link">{t("approvals.from", { name: action.automation_name ?? `#${action.automation_id}` })}</Link>
+            ) : null}
             {action.created_at && <> · {formatDateTime(action.created_at)}</>}
           </p>
         </div>
-        <span className={`badge ${statusTone}`}>{t(`approvals.${action.status}`)}</span>
+        <ActionStateBadge state={state} />
       </div>
 
-      {action.type === "send_email" && p.subject !== undefined && (
-        <DraftView draft={{ subject: p.subject ?? "", body: p.body ?? "", language: "auto" }} to={p.to ?? null} />
+      {action.dossier_outdated && state === "to_validate" && (
+        <p className="alert-warning flex items-start gap-2 text-sm"><Icon name="alert" className="mt-0.5 h-4 w-4" />{t("approvals.outdated")}</p>
       )}
+
+      {action.type === "send_email" && p.subject !== undefined && (editing ? (
+        <EditDraft action={action} onCancel={() => setEditing(false)} onSaved={(next) => { setEditing(false); onChanged(next); }} />
+      ) : (
+        <DraftView draft={{ subject: p.subject ?? "", body: p.body ?? "", language: p.language ?? "auto" }} to={p.to ?? null} />
+      ))}
       {action.type === "update_record" && (
         <div className="space-y-2">
           {p.target && <p className="text-sm text-slate-700"><span className="font-semibold">{t("result.target")}</span> — {t(`result.target.${p.target}`)}</p>}
@@ -67,14 +135,38 @@ function ActionCard({ action, onDecided }: { action: PendingAction; onDecided: (
         </div>
       )}
 
-      {action.status === "approved" && action.execution === "manual_required" && (
+      {state === "approved_todo" && (
         <p className="alert-warning flex items-start gap-2 text-sm"><Icon name="info" className="mt-0.5 h-4 w-4" />{t("approvals.manual")}</p>
       )}
+      {state === "done_manually" && action.done_at && (
+        <p className="alert-success text-sm">{action.done_by ? t("approvals.doneBy", { date: formatDateTime(action.done_at), who: action.done_by }) : t("approvals.doneAt", { date: formatDateTime(action.done_at) })}</p>
+      )}
       {error && <p role="alert" className="field-error">{error}</p>}
-      {action.status === "pending" && (
+
+      {!editing && (
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => decide("approve")} disabled={busy !== null} aria-busy={busy === "approve"} className="btn-primary inline-flex items-center gap-2"><Icon name="check" />{t("approvals.approve")}</button>
-          <button type="button" onClick={() => decide("reject")} disabled={busy !== null} aria-busy={busy === "reject"} className="btn-secondary">{t("approvals.reject")}</button>
+          {state === "to_validate" && (
+            <>
+              <button type="button" onClick={() => act("approve")} disabled={busy !== null} aria-busy={busy === "approve"} className="btn-primary"><Icon name="check" />{t("approvals.approve")}</button>
+              <button type="button" onClick={() => act("reject")} disabled={busy !== null} aria-busy={busy === "reject"} className="btn-secondary">{t("approvals.reject")}</button>
+              {action.type === "send_email" && <button type="button" onClick={() => setEditing(true)} disabled={busy !== null} className="btn-secondary">{t("approvals.edit")}</button>}
+            </>
+          )}
+          {state === "approved_todo" && !confirmDone && (
+            <button type="button" onClick={() => setConfirmDone(true)} className="btn-primary"><Icon name="check" />{t("approvals.markDone")}</button>
+          )}
+          {action.type === "send_email" && p.subject !== undefined && (
+            <button type="button" className="btn-secondary" onClick={() => downloadDraft({ to: p.to, subject: p.subject ?? "", body: p.body ?? "" }, `brouillon-${action.id}.txt`)}>{t("dossiers.drafts.download")}</button>
+          )}
+        </div>
+      )}
+      {confirmDone && (
+        <div role="group" aria-labelledby={`done-${action.id}`} className="space-y-3 rounded-xl border border-slate-300 bg-slate-50 p-4">
+          <p id={`done-${action.id}`} className="text-sm font-medium text-slate-900">{t("approvals.markDone.confirm")}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-primary" disabled={busy !== null} aria-busy={busy === "complete"} onClick={() => act("complete")}>{t("approvals.markDone.yes")}</button>
+            <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => setConfirmDone(false)}>{t("common.cancel")}</button>
+          </div>
         </div>
       )}
     </li>
@@ -102,7 +194,7 @@ export default function ApprovalsPage() {
       <PageHeader title={t("approvals.title")} intro={t("approvals.intro")} />
       <fieldset className="flex flex-wrap items-center gap-2">
         <legend className="sr-only">{t("approvals.filter")}</legend>
-        {(["pending", "all"] as Filter[]).map((f) => (
+        {FILTERS.map((f) => (
           <label key={f} className={`inline-flex min-h-11 cursor-pointer items-center rounded-full border px-4 text-sm font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-700 ${filter === f ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-800"}`}>
             <input type="radio" name="filter" value={f} checked={filter === f} onChange={() => setFilter(f)} className="sr-only" />
             {t(`approvals.filter.${f}`)}
@@ -110,11 +202,15 @@ export default function ApprovalsPage() {
         ))}
       </fieldset>
       {error ? <ErrorState message={error} onRetry={load} /> : actions === null ? <Loader /> : actions.length === 0 ? (
-        <EmptyState title={filter === "pending" ? t("approvals.empty") : t("approvals.emptyAll")} />
+        <EmptyState title={t(EMPTY_KEY[filter])} />
       ) : (
         <ul className="space-y-4">
           {actions.map((action) => (
-            <ActionCard key={action.id} action={action} onDecided={(next) => setActions((list) => (list ?? []).map((a) => (a.id === next.id ? next : a)))} />
+            <ActionCard
+              key={action.id}
+              action={action}
+              onChanged={(next) => setActions((list) => (list ?? []).map((a) => (a.id === next.id ? { ...next, automation_name: next.automation_name ?? a.automation_name } : a)))}
+            />
           ))}
         </ul>
       )}

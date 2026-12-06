@@ -73,19 +73,34 @@ export type AutomationDetail = AutomationSummary & {
   test_is_current: boolean;
 };
 
+export type ActionState = "to_validate" | "approved_todo" | "done_manually" | "rejected";
+
+/** Display state of an action; falls back on the legacy status when the API omits `state`. */
+export function actionState(action: { state?: ActionState | null; status: string; execution?: string | null }): ActionState {
+  if (action.state) return action.state;
+  if (action.status === "pending") return "to_validate";
+  if (action.status === "rejected") return "rejected";
+  return action.execution === "done_manually" ? "done_manually" : "approved_todo";
+}
 export type PendingAction = {
   id: number;
-  automation_id: number;
+  automation_id: number | null;
   automation_name: string | null;
-  run_id: number;
+  run_id: number | null;
+  dossier_id: number | null;
+  dossier_reference: string | null;
+  dossier_outdated: boolean;
   type: "send_email" | "update_record";
-  payload: { label?: string; to?: string | null; subject?: string; body?: string; target?: string; values?: Record<string, unknown>; labels?: Record<string, string> };
+  payload: { label?: string; kind?: string; to?: string | null; subject?: string; body?: string; language?: string; edited?: boolean; target?: string; values?: Record<string, unknown>; labels?: Record<string, string> };
   status: "pending" | "approved" | "rejected";
-  execution: "not_executed" | "manual_required";
+  execution: "not_executed" | "manual_required" | "done_manually";
+  state?: ActionState;
   decided_at: string | null;
+  done_at: string | null;
+  done_by: string | null;
   created_at: string | null;
 };
-export type DocumentSummary = { id: string; filename: string; mime_type?: string; size?: number; uploaded_at?: string | null };
+export type DocumentSummary = { id: string; filename: string; mime_type?: string; size?: number; uploaded_at?: string | null; analysis_status?: string; dossier_ids?: number[] };
 export type ActivityEntry = { id: number; action: string; entity_type: string; entity_id: string; created_at: string | null };
 export type MatchResult =
   | { status: "matched"; template_id: string; template: TemplateSummary; alternatives: TemplateSummary[] }

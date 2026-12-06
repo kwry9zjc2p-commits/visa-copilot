@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import SECRET_KEY, get_current_user
 from ..database import get_db
-from ..models import AuditLog, Automation, AutomationRun, Document, PendingAction, User
+from ..models import AuditLog, Automation, AutomationRun, Document, Dossier, PendingAction, User
 from ..automation import catalog
 from ..retention import policy as retention_policy, purge_expired
 from ..automation.engine import (
@@ -130,17 +130,50 @@ def run_dict(run: AutomationRun, duplicate: bool = False) -> dict[str, Any]:
     }
 
 
-def action_dict(action: PendingAction, automation_name: str | None = None) -> dict[str, Any]:
+ACTION_STATES = {
+    # (status, execution) -> state shown to the user. No connector executes an action yet, so
+    # "executed_automatically" is never produced.
+    ("pending", "not_executed"): "to_validate",
+    ("approved", "manual_required"): "approved_todo",
+    ("approved", "done_manually"): "done_manually",
+    ("rejected", "not_executed"): "rejected",
+}
+
+
+def action_state(action: PendingAction) -> str:
+    if action.status == "pending":
+        return "to_validate"
+    if action.status == "rejected":
+        return "rejected"
+    return ACTION_STATES.get((action.status, action.execution), "approved_todo")
+
+
+def action_dict(
+    action: PendingAction,
+    automation_name: str | None = None,
+    dossier_version: int | None = None,
+    dossier_reference: str | None = None,
+    done_by: str | None = None,
+) -> dict[str, Any]:
+    payload = load(action.payload, {})
+    built_on = payload.get("dossier_version")
     return {
         "id": action.id,
         "automation_id": action.automation_id,
         "automation_name": automation_name,
         "run_id": action.run_id,
+        "dossier_id": action.dossier_id,
+        "dossier_reference": dossier_reference,
+        # The dossier was edited after the draft was prepared: the user should re-check it.
+        "dossier_outdated": bool(action.dossier_id and dossier_version and built_on and built_on != dossier_version),
         "type": action.action_type,
-        "payload": load(action.payload, {}),
+        "payload": payload,
         "status": action.status,
         "execution": action.execution,
+        "state": action_state(action),
         "decided_at": iso(action.decided_at),
+        "done_at": iso(action.done_at),
+        "done_by": done_by,
         "created_at": iso(action.created_at),
     }
 
@@ -511,22 +544,95 @@ def delete_automation(automation_id: int, db: Session = Depends(get_db), user: U
 
 
 # --------------------------------------------------------------------------- approvals
-@router.get("/actions")
-def list_actions(status: str = Query("pending"), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    query = db.query(PendingAction).filter(PendingAction.user_id == user.id)
-    if status != "all":
-        if status not in ("pending", "approved", "rejected"):
-            raise fail(400, "invalid_status")
-        query = query.filter(PendingAction.status == status)
-    actions = query.order_by(PendingAction.id.desc()).limit(100).all()
-    names = {a.id: a.name for a in db.query(Automation).filter(Automation.user_id == user.id).all()}
-    return [action_dict(action, names.get(action.automation_id)) for action in actions]
+ACTION_FILTERS = {
+    "pending": (PendingAction.status == "pending",),
+    "todo": (PendingAction.status == "approved", PendingAction.execution == "manual_required"),
+    "done": (PendingAction.status == "approved", PendingAction.execution == "done_manually"),
+    "approved": (PendingAction.status == "approved",),
+    "rejected": (PendingAction.status == "rejected",),
+}
 
 
-def _decide(db: Session, user: User, action_id: int, decision: str) -> dict[str, Any]:
+def _actions_out(db: Session, user: User, actions: list[PendingAction]) -> list[dict[str, Any]]:
+    names = {a.id: a.name for a in db.query(Automation.id, Automation.name).filter(Automation.user_id == user.id)}
+    dossier_ids = {a.dossier_id for a in actions if a.dossier_id}
+    dossiers = {}
+    if dossier_ids:
+        dossiers = {d.id: d for d in db.query(Dossier.id, Dossier.reference, Dossier.version).filter(Dossier.user_id == user.id, Dossier.id.in_(dossier_ids))}
+    # done_by is always the owner today (no team accounts); never expose another account's address.
+    out = []
+    for action in actions:
+        dossier = dossiers.get(action.dossier_id)
+        out.append(action_dict(
+            action,
+            names.get(action.automation_id),
+            dossier_version=dossier.version if dossier else None,
+            dossier_reference=dossier.reference if dossier else None,
+            done_by=user.email if action.done_by == user.id else None,
+        ))
+    return out
+
+
+def _owned_action(db: Session, user: User, action_id: int) -> PendingAction:
     action = db.query(PendingAction).filter(PendingAction.id == action_id, PendingAction.user_id == user.id).first()
     if not action:
         raise fail(404, "not_found")
+    return action
+
+
+@router.get("/actions")
+def list_actions(
+    status: str = Query("pending"), dossier_id: int | None = None,
+    db: Session = Depends(get_db), user: User = Depends(get_current_user),
+):
+    query = db.query(PendingAction).filter(PendingAction.user_id == user.id)
+    if status != "all":
+        if status not in ACTION_FILTERS:
+            raise fail(400, "invalid_status")
+        query = query.filter(*ACTION_FILTERS[status])
+    if dossier_id is not None:
+        query = query.filter(PendingAction.dossier_id == dossier_id)
+    actions = query.order_by(PendingAction.id.desc()).limit(100).all()
+    return _actions_out(db, user, actions)
+
+
+class ActionEdit(BaseModel):
+    to: str | None = Field(default=None, max_length=200)
+    subject: str | None = Field(default=None, max_length=300)
+    body: str | None = Field(default=None, max_length=10_000)
+
+
+_ACTION_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
+
+
+@router.patch("/actions/{action_id}")
+def edit_action(action_id: int, payload: ActionEdit, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Correct a draft before deciding. Decided actions are frozen (they are the record of the decision)."""
+    action = _owned_action(db, user, action_id)
+    if action.status != "pending":
+        raise fail(409, "already_decided")
+    content = load(action.payload, {})
+    if payload.to is not None:
+        to = payload.to.strip()
+        if to and not _ACTION_EMAIL.match(to):
+            raise fail(422, "invalid_field", field="to", reason="invalid_email")
+        content["to"] = to or None
+    for key in ("subject", "body"):
+        value = getattr(payload, key)
+        if value is not None:
+            if not value.strip():
+                raise fail(422, "invalid_field", field=key, reason="required")
+            content[key] = value.strip()
+    content["edited"] = True
+    action.payload = json.dumps(content, ensure_ascii=False)
+    audit(db, user, "action.edited", "action", action.id, action.action_type)
+    db.commit()
+    db.refresh(action)
+    return _actions_out(db, user, [action])[0]
+
+
+def _decide(db: Session, user: User, action_id: int, decision: str) -> dict[str, Any]:
+    action = _owned_action(db, user, action_id)
     if action.status != "pending":
         raise fail(409, "already_decided")
     # Conditional update: two concurrent clicks cannot both decide the same action.
@@ -549,7 +655,7 @@ def _decide(db: Session, user: User, action_id: int, decision: str) -> dict[str,
     audit(db, user, f"action.{decision}", "action", action.id, action.action_type)
     db.commit()
     db.refresh(action)
-    return action_dict(action)
+    return _actions_out(db, user, [action])[0]
 
 
 @router.post("/actions/{action_id}/approve")
@@ -560,6 +666,28 @@ def approve_action(action_id: int, db: Session = Depends(get_db), user: User = D
 @router.post("/actions/{action_id}/reject")
 def reject_action(action_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     return _decide(db, user, action_id, "rejected")
+
+
+@router.post("/actions/{action_id}/complete")
+def complete_action(action_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """The user states they did the approved action themselves (e.g. sent the e-mail from their mailbox)."""
+    action = _owned_action(db, user, action_id)
+    if action.status != "approved":
+        raise fail(409, "not_approved_action")
+    if action.execution != "manual_required":
+        raise fail(409, "already_done")
+    updated = (
+        db.query(PendingAction)
+        .filter(PendingAction.id == action.id, PendingAction.status == "approved", PendingAction.execution == "manual_required")
+        .update({PendingAction.execution: "done_manually", PendingAction.done_at: now(), PendingAction.done_by: user.id}, synchronize_session=False)
+    )
+    if updated != 1:
+        db.rollback()
+        raise fail(409, "already_done")
+    audit(db, user, "action.done_manually", "action", action.id, action.action_type)
+    db.commit()
+    db.refresh(action)
+    return _actions_out(db, user, [action])[0]
 
 
 # --------------------------------------------------------------------------- history

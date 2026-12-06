@@ -7,8 +7,9 @@ import { errorKeyForStatus } from "../lib/errors";
 import { useLocale } from "../context/LocaleContext";
 import { useToast } from "../context/ToastContext";
 import { Loader } from "./Loader";
+import { AnalysisBadge } from "./DossierBits";
 
-type StoredDocument = { id: string; filename: string; mime_type: string; size: number };
+type StoredDocument = { id: string; filename: string; mime_type: string; size: number; uploaded_at?: string | null; analysis_status?: string | null; dossier_ids?: number[] };
 
 const typeLabel: Record<string, string> = { "application/pdf": "PDF", "image/jpeg": "JPG", "image/png": "PNG" };
 
@@ -17,7 +18,7 @@ const typeLabel: Record<string, string> = { "application/pdf": "PDF", "image/jpe
  * Nothing is cached in web storage: the list is always fetched from the API.
  */
 export function DocumentLibrary({ refreshKey = 0 }: { refreshKey?: number }) {
-  const { t, formatFileSize } = useLocale();
+  const { t, formatFileSize, formatDateTime } = useLocale();
   const { showToast } = useToast();
   const [documents, setDocuments] = useState<StoredDocument[]>([]);
   const [loading, setLoading] = useState(true);
@@ -115,6 +116,11 @@ export function DocumentLibrary({ refreshKey = 0 }: { refreshKey?: number }) {
                     <div className="min-w-0">
                       <p className="break-all font-semibold text-slate-900" dir="auto">{doc.filename}</p>
                       <p className="text-sm text-slate-600">{typeLabel[doc.mime_type] ?? doc.mime_type} · {formatFileSize(doc.size)}</p>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                        {doc.uploaded_at && <span>{t("documents.uploaded", { date: formatDateTime(doc.uploaded_at) })}</span>}
+                        {doc.analysis_status && <AnalysisBadge status={doc.analysis_status} />}
+                        {doc.dossier_ids && doc.dossier_ids.length > 0 && <span>{t("documents.linked", { count: doc.dossier_ids.length })}</span>}
+                      </div>
                     </div>
                   </div>
                   {!confirming && (

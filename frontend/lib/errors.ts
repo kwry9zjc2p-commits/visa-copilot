@@ -20,7 +20,19 @@ const KNOWN_CODES = new Set([
   "not_configured", "empty_input", "reference_missing", "invalid_answer", "invalid_trigger",
   "sector_required", "template_not_for_sector", "sector_unavailable", "limit_reached",
   "already_decided", "unknown_template",
+  "invalid_field", "stale_version", "archived", "archive_first", "nothing_to_draft", "nothing_to_import",
+  "run_not_found", "document_not_found", "not_approved_action", "already_done", "export_too_large", "invalid_filter",
 ]);
+
+const KNOWN_REASONS = new Set([
+  "invalid_number", "ambiguous_number", "too_many_decimals", "out_of_range", "invalid_date", "unknown_incoterm",
+  "invalid_currency", "too_long", "required", "invalid_email", "document_not_linked",
+]);
+
+/** Localized explanation for a field-level validation error (`detail.reason`), if known. */
+export function reasonKey(reason: string | undefined): MessageKey | null {
+  return reason && KNOWN_REASONS.has(reason) ? (`errors.reason.${reason}` as MessageKey) : null;
+}
 
 /** Maps a machine-readable API error code (never the raw detail) to a localized key. */
 export function errorKeyForResult(result: { status: number; code?: string }): MessageKey {

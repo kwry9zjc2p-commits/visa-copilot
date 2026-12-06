@@ -35,13 +35,31 @@ Précisions sur les workflows exportateurs :
 
 Pour les cabinets d'avocats, l'application se limite au tri, au résumé et à la préparation de brouillons. Elle ne fournit aucun avis juridique et ne remplace pas un avocat.
 
+## Dossiers de commande et d'expédition
+
+Menu « Dossiers » (`/dossiers`). Un dossier regroupe tout ce qui concerne une commande ou une expédition d'un utilisateur.
+
+- **Fiche** : référence, client et contact, dates de commande et de livraison souhaitée, statut (ouvert, en préparation, prêt à expédier, expédié, clôturé, annulé), produits et quantités, devise (code ISO), montant, destination, Incoterm et lieu, conditions de paiement, notes. **Tous les champs sont facultatifs** : rien n'est exigé que l'entreprise ne connaît pas encore.
+- **Création** : fiche vide (`/dossiers/new`) ou à partir d'un résultat d'automatisation (bouton « Créer un dossier à partir de ce résultat » sous un test ou une exécution). Un résultat peut aussi être repris dans un dossier existant : seuls les champs vides sont remplis, les conflits sont listés sans rien écraser.
+- **Recherche et filtres** : texte (référence, client, destination), statut, type, archivés, « à vérifier » ; pagination côté API.
+- **Provenance de chaque donnée** : « Saisie manuelle », « Texte analysé » (avec l'exécution d'origine) ou « Lu dans un document joint » (choisi par l'utilisateur ; aucun document n'est lu automatiquement). Une valeur issue d'un texte reste « à vérifier » tant qu'elle n'est pas confirmée ou corrigée. Une valeur ambiguë (date 05/06/2027, nombre « 1,500 », devise « $ », plusieurs Incoterms) n'est jamais convertie en certitude : le champ reste vide et les valeurs possibles sont affichées.
+- **Règles de saisie** : montants en décimal exact (« 12 500,00 » accepté, « 1,500 » refusé comme ambigu), dates ISO valides, Incoterm parmi les 11 de 2020, devise en code ISO à 3 lettres. Aucun prix, devise, quantité, date, Incoterm ou pièce jointe n'est inventé.
+- **Modifications concurrentes** : chaque dossier porte une version ; une modification fondée sur une version dépassée est refusée (409) et la fiche est rechargée.
+- **Archivage** : un dossier archivé est en lecture seule ; il doit être archivé avant de pouvoir être supprimé (avec confirmation).
+- **Pièces du dossier** : liste modifiable par dossier, avec les statuts « présent », « manquant », « à confirmer », une note et éventuellement un document joint. Une liste type de pièces export peut être ajoutée. Les pièces repérées dans un texte sont marquées « Détecté dans un texte (indicatif) ».
+- **Documents joints** : plusieurs documents par dossier (importés depuis la fiche ou choisis dans la bibliothèque), avec nom, type, taille, date d'ajout et état d'analyse. Détacher un document le laisse dans la bibliothèque ; le supprimer de la bibliothèque le détache de tous les dossiers.
+- **Brouillons** : relance pour pièces manquantes ou demande de précisions, en français, anglais ou arabe, construits uniquement à partir des données du dossier (les valeurs non confirmées sont signalées). Ils peuvent être copiés, téléchargés (.txt) ou placés dans « Validations ». Un brouillon identique déjà en attente n'est pas dupliqué.
+- **Export CSV** (`/dossiers/export`) : choix des colonnes, filtres, aperçu, séparateur `;` (Excel en français) ou `,`, UTF-8 avec BOM pour les accents et l'arabe. Les cellules commençant par `=`, `+`, `-` ou `@` sont neutralisées (injection de formules). 5 000 lignes au plus par export.
+- **Limites** : 5 000 dossiers par utilisateur, 100 lignes de produits, 50 pièces et 50 documents par dossier.
+- **Isolation** : toutes les routes `/api/dossiers` filtrent par propriétaire ; un dossier, un document ou une exécution d'un autre utilisateur répond 404.
+
 ## Garde-fous
 
-- **Validation humaine** : les actions importantes (envoyer un courriel, modifier un dossier, supprimer un fichier, produire un document juridique) sont seulement préparées. Elles apparaissent dans la page « Validations » et ne sont exécutées qu'après approbation.
+- **Validation humaine** : les actions importantes (envoyer un courriel, modifier un dossier, supprimer un fichier, produire un document juridique) sont seulement préparées. Elles apparaissent dans la page « Validations » avec l'un des statuts suivants : « À valider », « Approuvé — à effectuer », « Effectué manuellement », « Rejeté ». Un brouillon en attente peut être corrigé avant décision. Comme aucun connecteur n'est branché, une approbation n'envoie rien : l'utilisateur effectue l'action lui-même puis clique sur « Marquer comme effectué » (date et auteur enregistrés). Le statut « Exécuté automatiquement » n'existe pas dans cette version, faute d'exécution réelle.
 - **Permissions limitées** : chaque workflow liste les connexions et les droits dont il a besoin ; rien n'est accordé implicitement.
 - **Journal d'activité** : chaque opération (création, test, approbation, activation, exécution, validation, pause) est journalisée, sans le contenu des textes traités.
 - **Historique des exécutions** : chaque test ou exécution conserve un court extrait masqué du texte (120 caractères, adresses e-mail et longs numéros masqués), une empreinte HMAC du texte (anti-doublon) et le résultat produit (champs extraits et brouillons), pour permettre la relecture.
-- **Rétention** : les exécutions et les actions déjà décidées sont supprimées après `RETENTION_DAYS` jours (365 par défaut). Une exécution liée à une action encore en attente est conservée jusqu'à la décision. La purge s'applique au démarrage, lors des tests, exécutions et consultations de l'historique, et via `python -m app.retention` ou `POST /api/admin/retention/purge`. Les comptes, automatisations, documents importés et le journal d'activité ne sont pas concernés. La politique est consultable via `GET /api/retention`.
+- **Rétention** : les exécutions et les actions terminées (rejetées ou effectuées manuellement) sont supprimées après `RETENTION_DAYS` jours (365 par défaut). Une action « Approuvé — à effectuer » n'est jamais purgée tant qu'elle n'est pas marquée comme effectuée, et l'exécution liée à une action non terminée est conservée. Les dossiers et leurs listes de pièces ne sont pas purgés (l'utilisateur les archive ou les supprime). La purge s'applique au démarrage, lors des tests, exécutions et consultations de l'historique, et via `python -m app.retention` ou `POST /api/admin/retention/purge`. Les comptes, automatisations, documents importés et le journal d'activité ne sont pas concernés. La politique est consultable via `GET /api/retention`.
 - **Suspension simple** : chaque automatisation peut être mise en pause, et un bouton « Tout suspendre » arrête toutes les automatisations d'un coup.
 - Le workflow doit être testé puis approuvé avant toute activation, et les règles ne peuvent être modifiées que lorsqu'il est en pause. Toute modification ayant un effet sur le comportement (réponses, déclencheur, horaire, événement) invalide le test et l'approbation précédents : un nouveau test puis une nouvelle approbation sont exigés, y compris pour une automatisation en pause.
 - Une exécution répétée à l'identique dans les 30 secondes (double clic) renvoie l'exécution existante sans créer d'actions en double ; une action déjà décidée ne peut pas l'être une seconde fois.
@@ -51,7 +69,7 @@ Pour les cabinets d'avocats, l'application se limite au tri, au résumé et à l
 - **À la demande** : utilisable dès maintenant, l'utilisateur colle le texte à traiter.
 - **À une heure définie** et **à la suite d'un événement** (temps réel) : ces modes nécessitent des intégrations fonctionnelles (boîte mail, CRM, stockage de documents). L'agent ne peut pas agir dans la boîte mail, le CRM ou les documents du client sans autorisations et connexions adaptées.
 
-Aucune intégration réelle n'est branchée dans cette version. Les modes planifié et événementiel ne peuvent donc pas être activés, et les actions approuvées restent à exécuter manuellement (statut `manual_required`).
+Aucune intégration réelle n'est branchée dans cette version. Les modes planifié et événementiel ne peuvent donc pas être activés, et les actions approuvées restent à exécuter manuellement (statut `manual_required`, affiché « Approuvé — à effectuer ») jusqu'à ce que l'utilisateur les marque comme effectuées. Aucune intégration Google Sheets, CRM, e-mail ou stockage externe n'est proposée : l'export se fait par fichier CSV téléchargé.
 
 ## Sécurité
 
@@ -64,13 +82,24 @@ Aucune intégration réelle n'est branchée dans cette version. Les modes planif
 ## Documents
 
 - Formats acceptés : PDF, JPEG, PNG, 10 Mo maximum ; le type détecté doit correspondre à l'extension. Chaque utilisateur ne voit que ses documents.
-- **OCR** : aucun moteur n'est configuré par défaut ; l'analyse répond alors 503 avec un message explicite, sans inventer de données. Un moteur Tesseract optionnel existe pour les images (pas pour les PDF).
+- Chaque document affiche sa date d'ajout, son état d'analyse (« Non analysé », « Analyse indisponible », « Aucun texte lisible », « À vérifier manuellement ») et le nombre de dossiers auxquels il est joint.
+- **OCR** : aucun moteur n'est configuré par défaut ; l'analyse répond alors 503 avec un message explicite (« Analyse indisponible »), sans inventer de données. Un moteur Tesseract optionnel existe pour les images (pas pour les PDF).
 - **Contrôle de qualité visuelle** : non implémenté ; l'API répond 503 (indisponible) plutôt que de renvoyer des résultats fictifs.
 - L'outil ne vérifie ni l'authenticité, ni la validité, ni la conformité réglementaire des documents.
 
 ## Moteur
 
 Le moteur actuel (`backend/app/automation/engine.py`) est **déterministe** : il repose sur des règles et des mots-clés (expressions régulières). Il n'appelle encore aucun modèle d'IA. Le catalogue des activités, modèles et actions hors périmètre se trouve dans `backend/app/automation/catalog.py`.
+
+## Base de données et migrations
+
+Les tables sont créées au démarrage (`create_all`), puis de légères migrations idempotentes s'appliquent (`run_light_migrations` dans `backend/app/main.py`) sans supprimer de données :
+
+- nouvelles tables `dossiers`, `dossier_documents`, `checklist_items` ;
+- colonne `documents.analysis_status` ;
+- table `pending_actions` : `automation_id` et `run_id` deviennent facultatifs (actions préparées depuis un dossier), nouvelles colonnes `dossier_id`, `done_at`, `done_by`. Sous SQLite la table est reconstruite en copiant les lignes ; sous PostgreSQL des `ALTER TABLE` sont appliqués.
+
+Les tests couvrent une base vide et une base créée avec le schéma précédent (`backend/tests/fixtures/schema_50aa521.sql`). Le chemin PostgreSQL n'a pas été exécuté sur un vrai serveur : sauvegardez la base et testez la migration sur une copie avant la production.
 
 ## Lancer le backend
 
@@ -110,6 +139,11 @@ npm test
 npm run typecheck
 npm run build
 ```
+
+## Non implémenté
+
+- **Équipe et rôles** (assignation, commentaires, droits par membre) : non livrés. Le modèle actuel est mono-utilisateur ; une sécurité d'équipe sérieuse exige des organisations et des autorisations côté API, pas seulement des écrans.
+- **Envoi réel, synchronisation tableur/CRM, déclencheurs planifiés ou événementiels, lecture automatique des PDF** : nécessitent des connecteurs et des autorisations du client, non branchés.
 
 ## Avertissement
 

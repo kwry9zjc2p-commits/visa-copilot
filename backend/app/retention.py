@@ -6,11 +6,13 @@ excerpt + output: extracted values and drafts) and *decided* pending actions are
 What the purge does:
 - deletes runs older than the retention period, except runs that still have an undecided
   (``pending``) action, so nothing waiting for the user's decision disappears silently;
-- deletes approved/rejected actions decided before the cutoff;
+- deletes *closed* actions decided before the cutoff: rejected ones and approved ones the user
+  marked as done manually. Approved actions still waiting to be done by the user are kept;
 - deletes expired revoked-token entries and expired MFA login challenges.
 
 What it does not touch: user accounts, automations and their configuration, uploaded documents
-(deleted only by the user) and the audit log (which never contains processed text).
+(deleted only by the user), order/shipment dossiers with their checklist and document links
+(business records, deleted only by the user) and the audit log (which never contains processed text).
 
 The purge runs at application start, before each new run of a user (scoped to that user), when
 a user lists runs, via ``POST /api/admin/retention/purge`` and via ``python -m app.retention``.
@@ -22,6 +24,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 DEFAULT_RETENTION_DAYS = 365
@@ -54,8 +57,8 @@ def should_delete(created_at: datetime, now: datetime) -> bool:
 def policy() -> dict:
     return {
         "retention_days": retention_days(),
-        "applies_to": ["automation_runs", "decided_actions"],
-        "kept": ["runs_with_pending_actions", "automations", "documents", "audit_log"],
+        "applies_to": ["automation_runs", "closed_actions"],
+        "kept": ["runs_with_open_actions", "approved_actions_to_do", "automations", "documents", "dossiers", "audit_log"],
         "stored_per_run": ["masked_input_excerpt", "output"],
     }
 
@@ -67,12 +70,14 @@ def purge_expired(db: Session, now: datetime | None = None, user_id: int | None 
     now = now or datetime.now(timezone.utc)
     limit = cutoff(now)
 
-    actions = db.query(PendingAction).filter(PendingAction.status != "pending", PendingAction.decided_at < limit)
+    closed = or_(PendingAction.status == "rejected", PendingAction.execution == "done_manually")
+    actions = db.query(PendingAction).filter(closed, PendingAction.decided_at < limit)
     if user_id is not None:
         actions = actions.filter(PendingAction.user_id == user_id)
     deleted_actions = actions.delete(synchronize_session=False)
 
-    still_referenced = db.query(PendingAction.run_id)
+    # NOT IN with a NULL in the subquery matches nothing: dossier actions have no run.
+    still_referenced = db.query(PendingAction.run_id).filter(PendingAction.run_id.is_not(None))
     runs = db.query(AutomationRun).filter(AutomationRun.created_at < limit, ~AutomationRun.id.in_(still_referenced))
     if user_id is not None:
         runs = runs.filter(AutomationRun.user_id == user_id)
