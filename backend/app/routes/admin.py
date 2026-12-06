@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User,Automation
 from ..auth import get_current_admin
+from ..retention import policy as retention_policy, purge_expired
 import logging
 logger=logging.getLogger("uvicorn")
 router=APIRouter(prefix="/api/admin",tags=["admin"])
@@ -29,5 +30,10 @@ def toggle_admin(user_id:int,db:Session=Depends(get_db),admin=Depends(get_curren
     if u.id==admin.id: raise HTTPException(400,"Cannot change own role")
     u.is_admin=not u.is_admin
     db.commit()
-    logger.info(f"Admin {admin.email} toggled role for {u.email}")
+    # Identifiers only: e-mail addresses are personal data and stay out of the logs.
+    logger.info("Admin %s toggled admin role for user %s", admin.id, u.id)
     return {"user_id":user_id,"is_admin":u.is_admin}
+@router.post("/retention/purge")
+def purge_retention(db:Session=Depends(get_db),admin=Depends(get_current_admin)):
+    """Apply the retention policy to every account now (also applied at startup and per user)."""
+    return {"policy":retention_policy(),"deleted":purge_expired(db)}

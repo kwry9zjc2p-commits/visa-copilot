@@ -195,6 +195,8 @@ const fr = {
   "result.warning.recipient_unknown": "Aucune adresse de destinataire n’a été trouvée.",
   "result.warning.keyword_detection": "Détection par mots-clés dans le texte fourni : vérifiez les pièces réellement reçues.",
   "result.warning.legal_no_conclusion": "Tri et résumé indicatifs : aucune analyse ni conclusion juridique. Un avocat doit examiner la demande.",
+  "result.warning.reference_not_read": "Le document de référence est seulement cité par son nom : son contenu et ses prix ne sont pas lus par l’outil.",
+  "result.warning.documents_to_verify": "Certaines pièces sont mentionnées de façon ambiguë (par exemple une facture proforma) : vérifiez-les.",
   "result.warning.urgent_review": "Des termes d’urgence ont été détectés : faites examiner cette demande rapidement par un avocat.",
 
   "approve.title": "Approuver et choisir le mode d’exécution",
@@ -619,6 +621,8 @@ const en: Dictionary = {
   "result.warning.recipient_unknown": "No recipient address was found.",
   "result.warning.keyword_detection": "Keyword detection in the text provided: check the documents actually received.",
   "result.warning.legal_no_conclusion": "Indicative triage and summary: no legal analysis or conclusion. A lawyer must review the request.",
+  "result.warning.reference_not_read": "The reference document is only cited by name: the tool does not read its content or prices.",
+  "result.warning.documents_to_verify": "Some documents are mentioned ambiguously (for example a pro forma invoice): check them.",
   "result.warning.urgent_review": "Urgency terms were detected: have a lawyer review this request promptly.",
 
   "approve.title": "Approve and choose how it runs",
@@ -1040,6 +1044,8 @@ const ar: Dictionary = {
   "result.warning.recipient_unknown": "لم يُعثر على عنوان المرسَل إليه.",
   "result.warning.keyword_detection": "رصد بالكلمات المفتاحية في النص المقدَّم: تحقّق من الوثائق المستلمة فعلًا.",
   "result.warning.legal_no_conclusion": "فرز وتلخيص إرشاديان: دون أي تحليل أو استنتاج قانوني. يجب أن يطّلع محامٍ على الطلب.",
+  "result.warning.reference_not_read": "يُذكر المستند المرجعي باسمه فقط: لا تقرأ الأداة محتواه ولا أسعاره.",
+  "result.warning.documents_to_verify": "بعض الوثائق مذكورة بشكل غير واضح (مثل فاتورة أولية): تحقّق منها.",
   "result.warning.urgent_review": "رُصدت عبارات استعجال: اعرض هذا الطلب على محامٍ في أقرب وقت.",
 
   "approve.title": "المصادقة واختيار وضع التشغيل",

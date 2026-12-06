@@ -6,18 +6,22 @@ show a translated message; raw technical errors are never returned.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from ..auth import get_current_user
+from ..auth import SECRET_KEY, get_current_user
 from ..database import get_db
 from ..models import AuditLog, Automation, AutomationRun, Document, PendingAction, User
 from ..automation import catalog
+from ..retention import policy as retention_policy, purge_expired
 from ..automation.engine import (
     MAX_DESCRIPTION_CHARS,
     MAX_INPUT_CHARS,
@@ -35,6 +39,38 @@ router = APIRouter(prefix="/api", tags=["automations"])
 
 ACTIVE_STATUSES = {"active"}
 MAX_AUTOMATIONS_PER_USER = 50
+DUPLICATE_RUN_WINDOW_SECONDS = 30
+EXCERPT_CHARS = 120
+_EMAIL_MASK = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_NUMBER_MASK = re.compile(r"\+?\d[\d .-]{5,}\d")
+
+
+def masked_excerpt(text: str) -> str:
+    """Short excerpt for the history: e-mail addresses and long numbers are hidden."""
+    excerpt = _EMAIL_MASK.sub("[e-mail]", text.strip()[: EXCERPT_CHARS * 2])
+    excerpt = _NUMBER_MASK.sub("[…]", excerpt)
+    return excerpt[:EXCERPT_CHARS]
+
+
+def input_fingerprint(automation: Automation, text: str) -> str:
+    message = f"{automation.id}:{automation.config_version}:{' '.join(text.split())}".encode()
+    return hmac.new(SECRET_KEY.encode(), message, hashlib.sha256).hexdigest()
+
+
+def invalidate_validation(automation: Automation) -> None:
+    """Any behavioural change requires a new test and a new approval before activation."""
+    automation.config_version += 1
+    automation.approved_at = None
+    automation.approved_version = None
+    automation.status = "configured" if automation.answers else "draft"
+
+
+def test_is_current(automation: Automation) -> bool:
+    return automation.tested_version is not None and automation.tested_version == automation.config_version
+
+
+def approval_is_current(automation: Automation) -> bool:
+    return automation.approved_version is not None and automation.approved_version == automation.config_version
 
 
 def fail(status: int, code: str, **extra: Any) -> HTTPException:
@@ -81,8 +117,9 @@ def user_document_ids(db: Session, user: User) -> set[str]:
     return {doc_id for (doc_id,) in db.query(Document.id).filter(Document.user_id == user.id).all()}
 
 
-def run_dict(run: AutomationRun) -> dict[str, Any]:
+def run_dict(run: AutomationRun, duplicate: bool = False) -> dict[str, Any]:
     return {
+        "duplicate": duplicate,
         "id": run.id,
         "kind": run.kind,
         "status": run.status,
@@ -111,14 +148,17 @@ def action_dict(action: PendingAction, automation_name: str | None = None) -> di
 def activation_blockers(automation: Automation) -> list[str]:
     blockers: list[str] = []
     trigger = load(automation.trigger, None)
-    if automation.status in ("draft", "configured"):
+    # A missing integration is reported first: no new test or approval can lift it.
+    if trigger and missing_integrations(trigger["mode"], trigger.get("event")):
+        blockers.append("integration_required")
+    if automation.answers is None:
+        blockers.append("not_configured")
+    if not test_is_current(automation):
         blockers.append("not_tested")
-    if automation.status in ("draft", "configured", "tested"):
+    if not approval_is_current(automation):
         blockers.append("not_approved")
     if not trigger:
         blockers.append("no_trigger")
-    elif missing_integrations(trigger["mode"], trigger.get("event")):
-        blockers.append("integration_required")
     return blockers
 
 
@@ -156,7 +196,9 @@ def automation_dict(db: Session, automation: Automation, lang: str, detailed: bo
             ],
             "activation_blockers": activation_blockers(automation),
             "last_test": run_dict(last_test) if last_test else None,
-            "test_is_current": automation.tested_version == automation.config_version and automation.tested_version is not None,
+            "test_is_current": test_is_current(automation),
+            "approval_is_current": approval_is_current(automation),
+            "config_version": automation.config_version,
         })
     return data
 
@@ -268,9 +310,7 @@ def save_answers(automation_id: int, payload: AnswersUpdate, db: Session = Depen
         raise fail(422, "invalid_answer", field=error.question_id, reason=error.code)
     if load(automation.answers, None) != cleaned:
         automation.answers = json.dumps(cleaned)
-        automation.config_version += 1
-        automation.approved_at = None
-        automation.status = "configured"
+        invalidate_validation(automation)
         audit(db, user, "automation.configured", "automation", automation.id)
     db.commit()
     db.refresh(automation)
@@ -295,14 +335,16 @@ def _execute(db: Session, user: User, automation: Automation, text: str, kind: s
             raise fail(409, "reference_missing")
         reference_name = doc.filename
     output = run_template(automation.template_id, answers, text, lang, reference_name)
-    status = "needs_review" if output["missing"] or "uncertain_values" in output["warnings"] else "completed"
+    review_warnings = {"uncertain_values", "documents_to_verify"}
+    status = "needs_review" if output["missing"] or review_warnings & set(output["warnings"]) else "completed"
     run = AutomationRun(
         automation_id=automation.id,
         user_id=user.id,
         kind=kind,
         status=status,
         config_version=automation.config_version,
-        input_excerpt=text.strip()[:160],
+        input_excerpt=masked_excerpt(text),
+        input_hash=input_fingerprint(automation, text) if kind == "live" else None,
         output=json.dumps(output, ensure_ascii=False),
     )
     db.add(run)
@@ -314,6 +356,7 @@ def _execute(db: Session, user: User, automation: Automation, text: str, kind: s
 def test_automation(automation_id: int, payload: RunRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
     """Dry run: shows what would be prepared. Proposed actions are previews and never queued."""
     automation = get_owned(db, user, automation_id)
+    purge_expired(db, user_id=user.id)
     run = _execute(db, user, automation, payload.input_text, "test", lang)
     automation.tested_version = automation.config_version
     if automation.status in ("draft", "configured"):
@@ -327,11 +370,14 @@ def test_automation(automation_id: int, payload: RunRequest, db: Session = Depen
 @router.post("/automations/{automation_id}/approve")
 def approve_automation(automation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
     automation = get_owned(db, user, automation_id)
-    if automation.tested_version is None or automation.tested_version != automation.config_version:
+    if not test_is_current(automation):
         raise fail(409, "not_tested")
-    if automation.status == "tested":
+    if approval_is_current(automation):  # repeated click: nothing new to approve
+        return automation_dict(db, automation, lang, detailed=True)
+    if automation.status in ("draft", "configured", "tested"):
         automation.status = "approved"
     automation.approved_at = now()
+    automation.approved_version = automation.config_version
     audit(db, user, "automation.approved", "automation", automation.id)
     db.commit()
     db.refresh(automation)
@@ -353,8 +399,11 @@ def set_trigger(automation_id: int, payload: TriggerUpdate, db: Session = Depend
         config = validate_trigger(payload.mode, payload.schedule, payload.event)
     except AnswerError as error:
         raise fail(422, "invalid_trigger", field=error.question_id)
-    automation.trigger = json.dumps(config)
-    audit(db, user, "automation.trigger_set", "automation", automation.id, config["mode"])
+    if load(automation.trigger, None) != config:
+        # Changing the trigger, the schedule or the event changes behaviour: re-test and re-approve.
+        automation.trigger = json.dumps(config)
+        invalidate_validation(automation)
+        audit(db, user, "automation.trigger_set", "automation", automation.id, config["mode"])
     db.commit()
     db.refresh(automation)
     return automation_dict(db, automation, lang, detailed=True)
@@ -366,8 +415,6 @@ def activate(automation_id: int, db: Session = Depends(get_db), user: User = Dep
     if automation.status == "active":
         return automation_dict(db, automation, lang, detailed=True)
     blockers = activation_blockers(automation)
-    if automation.status == "paused":
-        blockers = [b for b in blockers if b not in ("not_tested", "not_approved")]
     if blockers:
         raise fail(409, blockers[0], blockers=blockers)
     automation.status = "active"
@@ -410,6 +457,24 @@ def run_now(automation_id: int, payload: RunRequest, db: Session = Depends(get_d
     trigger = load(automation.trigger, {"mode": "on_demand"})
     if trigger.get("mode") != "on_demand":
         raise fail(409, "integration_required")
+    if not (test_is_current(automation) and approval_is_current(automation)):
+        raise fail(409, "not_approved")
+    purge_expired(db, user_id=user.id)
+    # Double click or replayed request: return the run already created instead of queuing twice.
+    fingerprint = input_fingerprint(automation, payload.input_text)
+    recent = (
+        db.query(AutomationRun)
+        .filter(
+            AutomationRun.automation_id == automation.id,
+            AutomationRun.kind == "live",
+            AutomationRun.input_hash == fingerprint,
+            AutomationRun.created_at >= now() - timedelta(seconds=DUPLICATE_RUN_WINDOW_SECONDS),
+        )
+        .order_by(AutomationRun.id.desc())
+        .first()
+    )
+    if recent:
+        return run_dict(recent, duplicate=True)
     run = _execute(db, user, automation, payload.input_text, "live", lang)
     output = load(run.output, {})
     for proposed in output.get("proposed_actions", []):
@@ -429,6 +494,7 @@ def run_now(automation_id: int, payload: RunRequest, db: Session = Depends(get_d
 @router.get("/automations/{automation_id}/runs")
 def list_runs(automation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     automation = get_owned(db, user, automation_id)
+    purge_expired(db, user_id=user.id)
     runs = db.query(AutomationRun).filter(AutomationRun.automation_id == automation.id).order_by(AutomationRun.id.desc()).limit(20).all()
     return [run_dict(run) for run in runs]
 
@@ -463,10 +529,23 @@ def _decide(db: Session, user: User, action_id: int, decision: str) -> dict[str,
         raise fail(404, "not_found")
     if action.status != "pending":
         raise fail(409, "already_decided")
-    action.status = decision
-    action.decided_at = now()
+    # Conditional update: two concurrent clicks cannot both decide the same action.
     # No integration can execute the action yet: approving it hands it back to the user.
-    action.execution = "manual_required" if decision == "approved" else "not_executed"
+    updated = (
+        db.query(PendingAction)
+        .filter(PendingAction.id == action.id, PendingAction.status == "pending")
+        .update(
+            {
+                PendingAction.status: decision,
+                PendingAction.decided_at: now(),
+                PendingAction.execution: "manual_required" if decision == "approved" else "not_executed",
+            },
+            synchronize_session=False,
+        )
+    )
+    if updated != 1:
+        db.rollback()
+        raise fail(409, "already_decided")
     audit(db, user, f"action.{decision}", "action", action.id, action.action_type)
     db.commit()
     db.refresh(action)
@@ -484,6 +563,12 @@ def reject_action(action_id: int, db: Session = Depends(get_db), user: User = De
 
 
 # --------------------------------------------------------------------------- history
+@router.get("/retention")
+def get_retention(user: User = Depends(get_current_user)):
+    """Explicit retention policy, so users know how long runs and drafts are kept."""
+    return retention_policy()
+
+
 @router.get("/activity")
 def activity(limit: int = Query(50, ge=1, le=200), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     entries = db.query(AuditLog).filter(AuditLog.user_id == user.id).order_by(AuditLog.id.desc()).limit(limit).all()

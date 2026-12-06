@@ -11,14 +11,22 @@ from ..models import User, Document
 from ..auth import get_current_user
 from ..storage import save_file, delete_file
 from ..ocr import extract_text, OCRUnavailableError
-from ..quality import check_quality
+from ..quality import check_quality, QualityUnavailableError
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 ALLOWED_MIME = {"application/pdf", "image/jpeg", "image/png"}
 ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png"}
+# The detected content type must match the extension (a PNG renamed ".pdf" is refused).
+EXT_MIME = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 MAX_SIZE = 10 * 1024 * 1024
 READ_CHUNK_SIZE = 64 * 1024
-ALLOWED_FIELDS = {"nom", "date_expiration", "devise", "montant"}
+ALLOWED_FIELDS = ("nom", "date_expiration", "devise", "montant")  # ordered: stable API output
+CURRENCY_RE = r"EUR|USD|TND|GBP|MAD|DZD|CHF|CAD|€|£"
+NUMBER_RE = r"\d{1,3}(?:[ \u00a0.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?"
+DISCLAIMER = (
+    "Extraction automatique indicative à partir du texte lu. Toute valeur ambiguë est marquée pour revue humaine. "
+    "L’outil ne vérifie ni l’authenticité, ni la validité, ni la conformité réglementaire du document."
+)
 
 
 class ExtractedField(BaseModel):
@@ -39,44 +47,32 @@ class AnalyzeResponse(BaseModel):
 
 
 def parse_field(field: str, text: str) -> ExtractedField:
-    """Extraction simple par regex, avec incertitude. Ne devine jamais — marque pour revue si ambigu."""
-    value = None
-    page = None
-    zone = None
-    confidence = 0.0
-    needs_review = True
+    """Label-anchored extraction. Never guesses: anything uncertain is marked for review."""
+    value, confidence, needs_review = None, 0.0, True
     if field == "nom":
-        match = re.search(r"Nom[:\s]+([A-Za-z\s-]+)", text, re.IGNORECASE)
+        # Letters (accents included), spaces, apostrophes and hyphens, on the same line only.
+        match = re.search(r"\bNom\s*[:\-]?[ \t]+([^\W\d_][^\W\d_ '\-]*(?:[ \t'\-][^\W\d_]+)*)", text, re.IGNORECASE)
         if match:
-            value = match.group(1).strip()
-            confidence = 0.7
-            needs_review = False
+            value, confidence, needs_review = match.group(1).strip()[:120], 0.7, False
     elif field == "date_expiration":
-        match = re.search(r"(\d{2}/\d{2}/\d{4})", text)
-        if match:
-            value = match.group(1)
-            confidence = 0.6
-            needs_review = False
+        labelled = re.search(r"(?:expir\w*|valable jusqu|valid until|date limite)[^\n\d]{0,30}(\d{2}/\d{2}/\d{4})", text, re.IGNORECASE)
+        if labelled:
+            value, confidence, needs_review = labelled.group(1), 0.6, False
+        else:
+            match = re.search(r"(\d{2}/\d{2}/\d{4})", text)
+            if match:  # a date without an expiry label may be any date: review required
+                value, confidence = match.group(1), 0.3
     elif field == "devise":
-        match = re.search(r"(EUR|USD|TND|GBP)", text)
-        if match:
-            value = match.group(1)
-            confidence = 0.8
-            needs_review = False
+        found = list(dict.fromkeys(m.upper() for m in re.findall(rf"\b(?:EUR|USD|TND|GBP|MAD|DZD|CHF|CAD)\b", text)))
+        if found:
+            value, confidence = found[0], 0.8 if len(found) == 1 else 0.4
+            needs_review = len(found) != 1
     elif field == "montant":
-        match = re.search(r"(\d+[.,]?\d*)", text)
+        # Only a number written next to a currency is taken as an amount, never the first number found.
+        match = re.search(rf"(?:(?:{CURRENCY_RE})[ \u00a0]?({NUMBER_RE}))|(?:({NUMBER_RE})[ \u00a0]?(?:{CURRENCY_RE}))", text)
         if match:
-            value = match.group(1)
-            confidence = 0.5
-            needs_review = True
-    return ExtractedField(
-        field=field,
-        value=value,
-        page=page,
-        zone=zone,
-        confidence=confidence,
-        needs_review=needs_review,
-    )
+            value, confidence = (match.group(1) or match.group(2)).strip(), 0.5
+    return ExtractedField(field=field, value=value, page=None, zone=None, confidence=confidence, needs_review=needs_review)
 
 
 async def read_upload_limited(file: UploadFile) -> bytes:
@@ -111,6 +107,8 @@ async def upload(
     mime_type = magic.from_buffer(content, mime=True)
     if mime_type not in ALLOWED_MIME:
         raise HTTPException(400, "Type MIME non autorisé")
+    if EXT_MIME[ext] != mime_type:
+        raise HTTPException(400, "Le contenu du fichier ne correspond pas à son extension")
 
     doc_id = uuid.uuid4().hex
     path = save_file(content, doc_id, ext)
@@ -137,10 +135,13 @@ def quality_check(
     doc = db.query(Document).filter(Document.id == doc_id, Document.user_id == user.id).first()
     if not doc:
         raise HTTPException(404, "Document non trouvé")
-    issues = check_quality(doc.storage_path)
+    try:
+        issues = check_quality(doc.storage_path)
+    except QualityUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {
         "issues": [{"issue": i.issue, "severity": i.severity, "advice": i.advice} for i in issues],
-        "disclaimer": "Précontrôle technique de qualité visuelle uniquement. Ne vérifie pas l'authenticité juridique du document ; une revue humaine reste nécessaire.",
+        "disclaimer": "Précontrôle technique de qualité visuelle uniquement. Ne vérifie ni l'authenticité, ni la validité, ni la conformité du document ; une revue humaine reste nécessaire.",
     }
 
 
@@ -167,7 +168,7 @@ def analyze(
         text=text[:2000],
         fields=fields,
         unread_fields=unread,
-        disclaimer="Extraction automatique indicative. Toute valeur ambiguë est marquée pour revue humaine.",
+        disclaimer=DISCLAIMER,
     ).model_dump()
 
 

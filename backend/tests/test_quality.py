@@ -5,6 +5,7 @@ os.environ["STORAGE_DIR"]="./test_storage"
 from fastapi.testclient import TestClient
 from app.main import app
 from app.database import Base,engine
+from app.quality import DummyQualityChecker,RealQualityChecker,set_checker
 import pytest
 from io import BytesIO
 import shutil
@@ -12,7 +13,9 @@ import shutil
 @pytest.fixture(scope="function",autouse=True)
 def setup_db():
     Base.metadata.create_all(bind=engine)
+    set_checker(DummyQualityChecker())  # explicit: example issues for tests only
     yield
+    set_checker(None)
     Base.metadata.drop_all(bind=engine)
     shutil.rmtree("./test_storage",ignore_errors=True)
 
@@ -49,3 +52,16 @@ def test_quality_disclaimer(client):
 def test_quality_unauthenticated(client):
     res=client.post("/api/documents/quality/1")
     assert res.status_code==401
+
+def test_quality_unavailable_by_default(client):
+    set_checker(None)
+    doc_id=upload_doc(client,"test.pdf",b"%PDF-1.4\n"+b"0"*100,"application/pdf")
+    res=client.post(f"/api/documents/quality/{doc_id}")
+    assert res.status_code==503
+    assert "pas configuré" in res.json()["detail"]
+
+def test_real_checker_placeholder_reports_unavailable(client):
+    set_checker(RealQualityChecker())
+    doc_id=upload_doc(client,"test.jpg",b"\xff\xd8\xff\xe0"+b"0"*100,"image/jpeg")
+    res=client.post(f"/api/documents/quality/{doc_id}")
+    assert res.status_code==503

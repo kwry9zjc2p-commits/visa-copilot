@@ -10,7 +10,9 @@ class User(Base):
     hashed_password = Column(String, nullable=False)
     is_admin = Column(Boolean, default=False)
     mfa_enabled = Column(Boolean, default=False)
-    mfa_secret = Column(String, nullable=True)
+    mfa_secret = Column(String, nullable=True)  # Fernet-encrypted when MFA_ENCRYPTION_KEY is set
+    # Last TOTP time step accepted, so a code cannot be replayed within its validity window.
+    mfa_last_step = Column(Integer, nullable=True)
     business_sector = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -51,6 +53,9 @@ class Automation(Base):
     trigger = Column(Text, nullable=True)  # JSON {"mode": ..., "schedule": ..., "event": ...}
     config_version = Column(Integer, nullable=False, default=0)
     tested_version = Column(Integer, nullable=True)
+    # Configuration version the user approved. Any behavioural change bumps config_version,
+    # so an approval only counts while approved_version == config_version.
+    approved_version = Column(Integer, nullable=True)
     approved_at = Column(DateTime(timezone=True), nullable=True)
     activated_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -65,7 +70,9 @@ class AutomationRun(Base):
     kind = Column(String, nullable=False)  # test | live
     status = Column(String, nullable=False)  # completed | needs_review
     config_version = Column(Integer, nullable=False)
-    input_excerpt = Column(String, nullable=True)  # first characters only, for the history
+    input_excerpt = Column(String, nullable=True)  # short masked excerpt (e-mails and long numbers hidden)
+    # Keyed HMAC of the input, used only to ignore accidental duplicate live runs (double click).
+    input_hash = Column(String, nullable=True, index=True)
     output = Column(Text, nullable=False)  # JSON
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -83,4 +90,23 @@ class PendingAction(Base):
     # Without a working integration an approved action is never executed automatically.
     execution = Column(String, nullable=False, default="not_executed")  # not_executed | manual_required
     decided_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class RevokedToken(Base):
+    """Revoked JWT identifiers, shared by every process and kept across restarts."""
+    __tablename__ = "revoked_tokens"
+    jti = Column(String, primary_key=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class AuthChallenge(Base):
+    """Short-lived, single-use proof that the password step of an MFA login succeeded."""
+    __tablename__ = "auth_challenges"
+    id = Column(String, primary_key=True)  # jti of the signed challenge cookie
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    consumed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

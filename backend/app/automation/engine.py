@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import date
 from typing import Any
 
 from .catalog import (
@@ -261,8 +262,14 @@ DATE_WORDS_RE = re.compile(
 )
 UNIT = r"(?:kg|kgs|tonnes?|tons?|t|pcs|pi[eè]ces?|pieces?|unit[ée]s?|units?|cartons?|boxes|caisses?|palettes?|pallets?|litres?|liters?|l|m3|conteneurs?|containers?|sacs?|bags?)"
 PRODUCT_RE = re.compile(rf"(\d[\d\s.,]*\d|\d)\s*({UNIT})\b\.?\s*(?:de |d'|d’|of )?([^\n,;:.()]{{2,60}}?)(?=\s+(?:et|and|ainsi que)\s+\d|\s+(?:et|and)\s*$|[\n,;:.()]|$)", re.IGNORECASE | re.MULTILINE)
-AMOUNT_RE = re.compile(r"(?:(EUR|USD|TND|GBP|€|\$|£)\s?(\d[\d\s.,]*\d|\d))|(?:(\d[\d\s.,]*\d|\d)\s?(EUR|USD|TND|GBP|€|\$|£|euros?|dollars?|dinars?))", re.IGNORECASE)
-ORDER_RE = re.compile(r"(?<![\w])(?:bon de commande|commande|purchase order|order|po|طلبية)\s*(?:n°|no\.?|nº|#|number|num[ée]ro|رقم)?\s*[:#]?\s*([A-Z0-9][A-Z0-9/-]{2,})", re.IGNORECASE)
+# A number is either digits with an optional decimal part, or groups of three digits separated by a
+# single space / non-breaking space / dot / comma. Line breaks never join two numbers together.
+NUMBER = r"(?<![\d.,])(?:\d{1,3}(?:[ \u00a0\u202f.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d+)?)(?![\d])"
+CURRENCY = r"EUR|USD|TND|GBP|MAD|DZD|LYD|CHF|CAD|€|\$|£|euros?|dollars?|dinars?|د\.ت"
+AMOUNT_RE = re.compile(rf"(?:({CURRENCY})[ \u00a0]?({NUMBER}))|(?:({NUMBER})[ \u00a0]?({CURRENCY}))(?![A-Za-z])", re.IGNORECASE)
+# "$", "dollar" and "dinar" are kept as written: they do not identify one currency on their own.
+CURRENCY_CODES = {"€": "EUR", "EURO": "EUR", "EUROS": "EUR", "£": "GBP", "د.ت": "TND"}
+ORDER_RE = re.compile(r"(?<![\w])(?:bon de commande|commande|purchase order|order|po|طلبية)\s*(n°|no\.?|nº|#|number|num[ée]ro|رقم)?\s*([:#-])?\s*([A-Z0-9][A-Z0-9/-]{2,})(?![\w])", re.IGNORECASE)
 PAYMENT_RE = re.compile(r"((?:paiement|payment|règlement|reglement)[^\n.]{0,60}|\b\d{1,3}\s*(?:jours|days)\b[^\n.]{0,30}|lettre de crédit|letter of credit|\bL/C\b|crédit documentaire|virement[^\n.]{0,40})", re.IGNORECASE)
 DESTINATION_RE = re.compile(r"(?:à destination de|a destination de|destination\s*:?|livraison à|livrer à|vers|delivered to|delivery to|shipped to|ship to|to the port of|إلى)\s+(?:le |la |l'|l’|les |the )?([A-ZÀ-Ý\u0600-\u06FF][\w\u0600-\u06FF'’-]+(?:\s[A-ZÀ-Ý][\w'’-]+)?)")
 COMPANY_RE = re.compile(r"(?:[Ss]oci[ée]t[ée]|SOCI[ÉE]T[ÉE]|[Cc]ompany|[Ee]ntreprise|[Ee]ts\.?|[ÉéEe]tablissements|شركة)\s*:?\s+([A-ZÀ-Ý\u0600-\u06FF][\w&.'’\u0600-\u06FF-]*(?:\s+[A-ZÀ-Ý\u0600-\u06FF&][\w&.'’\u0600-\u06FF-]*){0,4})")
@@ -270,19 +277,95 @@ LEGAL_FORM_RE = re.compile(r"\b([A-Z][\w&'’-]*(?:\s+[A-Z][\w&'’-]*){0,3}\s+(
 URGENT_WORDS = ["urgent", "urgence", "au plus vite", "délai", "delai", "audience", "mise en demeure", "assignation", "deadline", "asap", "hearing", "summons", "عاجل", "جلسة", "أجل"]
 
 
-def _field(key: str, value: Any, confidence: float, lang: str) -> dict[str, Any]:
+def _field(key: str, value: Any, confidence: float, lang: str, reason: str | None = None) -> dict[str, Any]:
     has_value = value not in (None, "", [])
-    return {
+    data = {
         "key": key,
         "label": pick(FIELD_LABELS[key], lang),
         "value": value if has_value else None,
         "confidence": round(confidence if has_value else 0.0, 2),
-        "needs_review": (not has_value) or confidence < 0.75,
+        "needs_review": (not has_value) or confidence < 0.75 or reason is not None,
     }
+    if reason or not has_value:
+        data["review_reason"] = reason or "not_found"
+    return data
+
+
+MONTHS = {
+    "janvier": 1, "février": 2, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5, "juin": 6, "juillet": 7,
+    "août": 8, "aout": 8, "septembre": 9, "octobre": 10, "novembre": 11, "décembre": 12, "decembre": 12,
+    "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6, "july": 7, "august": 8,
+    "september": 9, "october": 10, "november": 11, "december": 12,
+}
+
+
+def _valid(year: int, month: int, day: int) -> bool:
+    try:
+        date(year, month, day)
+        return True
+    except ValueError:
+        return False
+
+
+def assess_date(raw: str) -> str:
+    """Return "clear", "ambiguous" or "invalid". Ambiguous dates are never silently interpreted."""
+    raw = raw.strip()
+    iso = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", raw)
+    if iso:
+        return "clear" if _valid(*map(int, iso.groups())) else "invalid"
+    numeric = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})", raw)
+    if numeric:
+        first, second, year = map(int, numeric.groups())
+        if len(numeric.group(3)) == 3:
+            return "invalid"
+        two_digit_year = len(numeric.group(3)) == 2
+        year = year + 2000 if two_digit_year else year
+        day_month = _valid(year, second, first)  # 03/04/2027 read as 3 April
+        month_day = _valid(year, first, second)  # 03/04/2027 read as 4 March
+        if not day_month and not month_day:
+            return "invalid"
+        if (day_month and month_day and first != second) or two_digit_year:
+            return "ambiguous"
+        return "clear"
+    words = re.fullmatch(r"(\d{1,2})\s+(\w+)(?:\s+(\d{4}))?", raw, re.IGNORECASE)
+    if words:
+        month = MONTHS.get(words.group(2).lower())
+        if not month or not _valid(int(words.group(3) or 2000), month, int(words.group(1))):
+            return "invalid"
+        return "clear" if words.group(3) else "ambiguous"  # year missing
+    return "invalid"
+
+
+def _amount_parts(raw: str) -> str | None:
+    """Flag amounts whose separators can be read two ways (1,500 = 1.5 or 1500?)."""
+    if re.fullmatch(r"\d{1,3}[.,]\d{3}", raw):
+        return "ambiguous_separator"
+    if "," in raw and "." in raw:
+        return None
+    return None
 
 
 def _clean_number(raw: str) -> str:
-    return re.sub(r"\s+", " ", raw.strip())
+    return re.sub(r"[\s\u00a0\u202f]+", " ", raw.strip())
+
+
+def _order_number(text: str) -> tuple[str | None, float, str | None]:
+    candidates: list[tuple[str, float]] = []
+    for match in ORDER_RE.finditer(text):
+        marker, colon, code = match.groups()
+        if not re.search(r"\d", code):
+            continue
+        if re.match(rf"\s*{UNIT}\b", text[match.end():], re.IGNORECASE):
+            continue  # "commande 500 kg" is a quantity, not an order number
+        explicit = bool(marker or colon) or bool(re.search(r"[A-Za-z]", code)) or "-" in code or "/" in code
+        candidates.append((code, 0.8 if explicit else 0.4))
+    distinct = list(dict.fromkeys(code for code, _ in candidates))
+    if not distinct:
+        return None, 0.0, None
+    if len(distinct) > 1:
+        return distinct[0], 0.5, "multiple_values"
+    best = max(conf for code, conf in candidates if code == distinct[0])
+    return distinct[0], best, None if best >= 0.75 else "no_explicit_marker"
 
 
 def extract_field(key: str, text: str, lang: str) -> dict[str, Any]:
@@ -301,27 +384,38 @@ def extract_field(key: str, text: str, lang: str) -> dict[str, Any]:
         lines = list(dict.fromkeys(lines))[:10]
         return _field(key, lines, 0.7, lang)
     if key == "incoterm":
-        match = INCOTERM_RE.search(text)
-        value = " ".join(part for part in match.groups() if part) if match else None
+        matches = list(INCOTERM_RE.finditer(text))
+        value = " ".join(part for part in matches[0].groups() if part) if matches else None
+        if len({m.group(1) for m in matches}) > 1:
+            return _field(key, value, 0.5, lang, "multiple_values")
         return _field(key, value, 0.9, lang)
     if key == "destination":
         match = DESTINATION_RE.search(text)
         return _field(key, match.group(1).strip() if match else None, 0.6, lang)
     if key == "deadline" or key == "dates":
         dates = list(dict.fromkeys(DATE_RE.findall(text) + DATE_WORDS_RE.findall(text)))
+        assessments = {assess_date(d) for d in dates}
+        reason = "invalid_date" if "invalid" in assessments else "ambiguous_date" if "ambiguous" in assessments else None
         if key == "dates":
-            return _field(key, dates[:10], 0.8, lang)
-        return _field(key, dates[0] if dates else None, 0.6 if len(dates) != 1 else 0.75, lang)
+            return _field(key, dates[:10], 0.8 if reason is None else 0.5, lang, reason)
+        if len(dates) > 1:
+            return _field(key, dates[0], 0.5, lang, reason or "multiple_values")
+        return _field(key, dates[0] if dates else None, 0.8 if reason is None else 0.4, lang, reason)
     if key == "order_number":
-        value = next((m.group(1) for m in ORDER_RE.finditer(text) if re.search(r"\d", m.group(1))), None)
-        return _field(key, value, 0.8, lang)
+        value, confidence, reason = _order_number(text)
+        return _field(key, value, confidence, lang, reason)
     if key == "amounts":
-        values = []
+        values, reason = [], None
         for cur1, amt1, amt2, cur2 in AMOUNT_RE.findall(text):
             amount, currency = (amt1, cur1) if amt1 else (amt2, cur2)
-            values.append(f"{_clean_number(amount)} {currency.upper()}")
+            currency = currency.upper() if currency.isascii() else currency
+            currency = CURRENCY_CODES.get(currency, currency)
+            if currency in ("$", "DOLLAR", "DOLLARS", "DINAR", "DINARS"):
+                reason = "ambiguous_currency"
+            reason = reason or _amount_parts(amount.strip())
+            values.append(f"{_clean_number(amount)} {currency}")
         values = list(dict.fromkeys(values))[:10]
-        return _field(key, values, 0.6, lang)
+        return _field(key, values, 0.6, lang, reason if values else None)
     if key == "payment_terms":
         match = PAYMENT_RE.search(text)
         return _field(key, match.group(0).strip() if match else None, 0.6, lang)
@@ -360,7 +454,13 @@ SUBJECTS: dict[str, dict[str, str]] = {
 }
 
 PLACEHOLDER_SIGNATURE = {"fr": "[Votre nom et entreprise]", "en": "[Your name and company]", "ar": "[اسمك واسم مؤسستك]"}
-REFERENCE_LINE = {"fr": "Référence tarifaire consultée : {name}\n", "en": "Price reference consulted: {name}\n", "ar": "المرجع التسعيري المعتمد: {name}\n"}
+# Only the file name of the reference document is known to the engine: its content and prices are
+# never read, so the draft tells the user to look the prices up themselves.
+REFERENCE_LINE = {
+    "fr": "Grille tarifaire à appliquer (à consulter par vos soins) : {name}\n",
+    "en": "Price list to apply (to be checked by you): {name}\n",
+    "ar": "قائمة الأسعار المعتمدة (يُرجى الرجوع إليها بنفسك): {name}\n",
+}
 QUESTIONS_LINE = {"fr": "\nPourriez-vous préciser : {items} ?\n", "en": "\nCould you please specify: {items}?\n", "ar": "\nنرجو توضيح: {items}\n"}
 
 
@@ -377,6 +477,42 @@ def _bullets(items: list[str]) -> str:
 
 def _format_value(value: Any) -> str:
     return ", ".join(value) if isinstance(value, list) else str(value)
+
+
+# --------------------------------------------------------------------------- document mentions
+# Words that, in the same sentence, mean the document is NOT (yet) there.
+ABSENCE_CUES = [
+    "manque", "manquent", "manquant", "manquante", "pas reçu", "pas recu", "pas encore", "absent", "absente",
+    "n'avons pas", "attendons", "en attente", "à fournir", "a fournir", "à envoyer", "à transmettre", "sans ",
+    "missing", "not received", "not yet", "without", "pending", "awaiting", "still need", "to be sent", "lacking",
+    "ينقص", "تنقص", "ناقص", "ناقصة", "لم ", "بدون", "غير متوفر", "في انتظار",
+]
+# Mentions that look like a document but are a different one (a pro forma is not a commercial invoice).
+LOOKALIKES = {"commercial_invoice": ["proforma", "pro forma", "pro-forma"]}
+TO_VERIFY_SUFFIX = {"fr": " (mention ambiguë, à vérifier)", "en": " (unclear mention, to check)", "ar": " (إشارة غير واضحة، يجب التحقق)"}
+SENTENCE_SPLIT = re.compile(r"(?<=[.!?؟؛;])\s+|\n+")
+
+
+def classify_mention(text: str, doc_id: str) -> str:
+    """"mentioned", "absent" or "unclear" for one expected document, from the text only."""
+    keywords = EXPORT_DOCUMENTS[doc_id]["keywords"]
+    clean = absent = unclear = 0
+    for sentence in SENTENCE_SPLIT.split(_normalize(text)):
+        if not any(_contains(sentence, kw) for kw in keywords):
+            continue
+        if any(cue in sentence for cue in ABSENCE_CUES):
+            absent += 1
+        elif any(word in sentence for word in LOOKALIKES.get(doc_id, [])):
+            unclear += 1
+        else:
+            clean += 1
+    if clean and not absent and not unclear:
+        return "mentioned"
+    if absent and not clean and not unclear:
+        return "absent"
+    if not (clean or absent or unclear):
+        return "absent"
+    return "unclear"
 
 
 # --------------------------------------------------------------------------- run
@@ -419,6 +555,8 @@ def run_template(
             company_part = {"fr": f" au nom de {company}", "en": f" on behalf of {company}", "ar": f" باسم {company}"}[draft_lang] if company else ""
             output["draft"] = _draft("quote_reply", draft_lang, lines=lines, company=company_part, reference=reference, questions=questions, signature=signature)
             output["warnings"].append("prices_not_filled")
+            if reference_name:
+                output["warnings"].append("reference_not_read")
             recipient = next((f["value"] for f in fields if f["key"] == "contact_email" and f["value"]), None)
             output["proposed_actions"].append({"type": "send_email", "payload": {"to": recipient, **output["draft"]}})
             if not recipient:
@@ -446,25 +584,37 @@ def run_template(
             })
 
     elif template_id == "missing_documents":
-        normalized = _normalize(text)
+        # Indicative help only: the engine reads the text provided, never the files themselves,
+        # and does not check whether a document is valid, complete or compliant.
         expected = answers.get("required_documents", [])
-        present, missing = [], []
+        present, missing, to_verify = [], [], []
         for doc_id in expected:
-            doc = EXPORT_DOCUMENTS[doc_id]
-            (present if any(_contains(normalized, kw) for kw in doc["keywords"]) else missing).append(doc_id)
+            mention = classify_mention(text, doc_id)
+            {"mentioned": present, "absent": missing, "unclear": to_verify}[mention].append(doc_id)
+        suffix = TO_VERIFY_SUFFIX[lang]
         output["documents"] = {
             "present": [pick(EXPORT_DOCUMENTS[d]["label"], lang) for d in present],
-            "missing": [pick(EXPORT_DOCUMENTS[d]["label"], lang) for d in missing],
+            # Unclear mentions are never shown as received: they are listed with the missing ones.
+            "missing": [pick(EXPORT_DOCUMENTS[d]["label"], lang) for d in missing]
+            + [pick(EXPORT_DOCUMENTS[d]["label"], lang) + suffix for d in to_verify],
+            "to_verify": [pick(EXPORT_DOCUMENTS[d]["label"], lang) for d in to_verify],
+            "method": "text_keywords",
         }
         output["missing"] = output["documents"]["missing"]
         output["warnings"].append("keyword_detection")
+        if to_verify:
+            output["warnings"].append("documents_to_verify")
+        missing = missing + to_verify
         if missing:
             order = extract_field("order_number", text, lang)["value"]
             reference = f" {order}" if order else ""
             output["draft"] = _draft(
                 "missing_documents", draft_lang,
                 reference=reference,
-                lines=_bullets([pick(EXPORT_DOCUMENTS[d]["label"], draft_lang) for d in missing]),
+                lines=_bullets([
+                    pick(EXPORT_DOCUMENTS[d]["label"], draft_lang) + (TO_VERIFY_SUFFIX[draft_lang] if d in to_verify else "")
+                    for d in missing
+                ]),
                 signature=signature,
             )
             recipient = extract_field("contact_email", text, lang)["value"]

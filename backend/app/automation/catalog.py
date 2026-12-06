@@ -150,10 +150,18 @@ STEP_LABELS: dict[str, dict[str, str]] = {
     "receive_message": L("Recevoir le message entrant", "Receive the incoming message", "استلام الرسالة الواردة"),
     "extract_fields": L("Extraire les informations demandées", "Extract the requested information", "استخراج المعلومات المطلوبة"),
     "check_missing": L("Signaler les informations manquantes ou incertaines", "Flag missing or uncertain information", "الإشارة إلى المعلومات الناقصة أو غير المؤكدة"),
-    "use_reference": L("Consulter le document de référence choisi", "Consult the chosen reference document", "الرجوع إلى المستند المرجعي المختار"),
+    "use_reference": L(
+        "Mentionner le document de référence choisi (son contenu et ses prix ne sont pas lus)",
+        "Mention the chosen reference document (its content and prices are not read)",
+        "الإشارة إلى المستند المرجعي المختار (لا يُقرأ محتواه ولا أسعاره)",
+    ),
     "draft_reply": L("Préparer un brouillon de réponse (prix à compléter par vous)", "Prepare a draft reply (prices completed by you)", "إعداد مسودة رد (تُكمل الأسعار بنفسك)"),
     "organize_record": L("Organiser les informations dans une fiche structurée", "Organize the information into a structured record", "تنظيم المعلومات في بطاقة منظّمة"),
-    "compare_documents": L("Comparer avec la liste des pièces attendues", "Compare with the list of expected documents", "المقارنة مع قائمة الوثائق المنتظرة"),
+    "compare_documents": L(
+        "Comparer les pièces mentionnées dans le texte avec la liste attendue (aide indicative, aucun fichier vérifié)",
+        "Compare the documents mentioned in the text with the expected list (indicative help, no file checked)",
+        "مقارنة الوثائق المذكورة في النص مع القائمة المنتظرة (مساعدة إرشادية، دون فحص أي ملف)",
+    ),
     "draft_followup": L("Préparer un brouillon de relance", "Prepare a follow-up draft", "إعداد مسودة تذكير"),
     "draft_missing_info": L("Préparer une demande de précisions au client", "Prepare a request for clarification to the customer", "إعداد طلب توضيح للعميل"),
     "classify": L("Suggérer une catégorie et signaler l’urgence", "Suggest a category and flag urgency", "اقتراح تصنيف ورصد الاستعجال"),
@@ -170,7 +178,11 @@ ACTION_LABELS: dict[str, dict[str, str]] = {
 
 PERMISSION_LABELS: dict[str, dict[str, str]] = {
     "read_input": L("Lire le texte ou le message que vous lui fournissez", "Read the text or message you provide", "قراءة النص أو الرسالة التي تقدّمها"),
-    "read_documents": L("Lire le document de référence que vous avez choisi", "Read the reference document you chose", "قراءة المستند المرجعي الذي اخترته"),
+    "read_documents": L(
+        "Associer le document de référence choisi (nom du fichier uniquement)",
+        "Link the reference document you chose (file name only)",
+        "ربط المستند المرجعي الذي اخترته (اسم الملف فقط)",
+    ),
     "prepare_drafts": L("Préparer des brouillons", "Prepare drafts", "إعداد المسودات"),
     "propose_updates": L("Proposer une mise à jour du suivi", "Propose a tracker update", "اقتراح تحديث للمتابعة"),
 }
@@ -271,7 +283,11 @@ TEMPLATES: dict[str, dict] = {
                 "required": False,
                 "show_if": {"pricing": "reference_document"},
                 "label": L("Document de référence", "Reference document", "المستند المرجعي"),
-                "hint": L("Choisissez un document déjà ajouté dans « Documents ».", "Choose a document already added in “Documents”.", "اختر مستندًا أُضيف مسبقًا في «المستندات»."),
+                "hint": L(
+                    "Choisissez un document déjà ajouté dans « Documents ». Seul son nom est repris dans le brouillon : son contenu et ses prix ne sont pas lus.",
+                    "Choose a document already added in “Documents”. Only its name is used in the draft: its content and prices are not read.",
+                    "اختر مستندًا أُضيف مسبقًا في «المستندات». يُذكر اسمه فقط في المسودة: لا يُقرأ محتواه ولا أسعاره.",
+                ),
             },
             _tracker_question(),
             _language_question(),
@@ -332,9 +348,9 @@ TEMPLATES: dict[str, dict] = {
             "رصد الوثائق الناقصة وإعداد تذكير",
         ),
         "description": L(
-            "Compare les pièces reçues pour une expédition avec votre liste attendue, puis prépare une relance polie.",
-            "Compares the documents received for a shipment with your expected list, then prepares a polite follow-up.",
-            "يقارن الوثائق الواردة لشحنة ما مع قائمتك المنتظرة ثم يُعدّ تذكيرًا مهذّبًا.",
+            "Repère, dans le texte que vous fournissez, les pièces mentionnées pour une expédition et les compare à votre liste attendue, puis prépare une relance. Aide indicative : les fichiers eux-mêmes et leur conformité ne sont pas vérifiés.",
+            "Spots, in the text you provide, the documents mentioned for a shipment and compares them with your expected list, then prepares a follow-up. Indicative help: the files themselves and their compliance are not checked.",
+            "يرصد في النص الذي تقدّمه الوثائق المذكورة لشحنة ما ويقارنها بقائمتك المنتظرة ثم يُعدّ تذكيرًا. مساعدة إرشادية: لا تُفحص الملفات نفسها ولا مطابقتها.",
         ),
         "example": L(
             "Vérifie quelles pièces manquent pour une expédition et prépare une relance au transitaire.",

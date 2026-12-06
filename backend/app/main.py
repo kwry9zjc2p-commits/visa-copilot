@@ -1,27 +1,42 @@
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import inspect, text
-from .database import Base, engine
+from .database import Base, SessionLocal, engine
 from . import models
+from .retention import purge_expired
+from .security import csrf_violation
 from .routes import documents, auth, admin, mfa, automations
 import os
 import time
 
 Base.metadata.create_all(bind=engine)
-with engine.begin() as connection:
-    # Lightweight migration for databases created before business sectors existed.
-    user_columns = {column["name"] for column in inspect(connection).get_columns("users")}
-    if "business_sector" not in user_columns:
-        connection.execute(text("ALTER TABLE users ADD COLUMN business_sector VARCHAR"))
+
+
+def run_light_migrations(bind=engine) -> None:
+    """Add columns introduced after a database was created (no migration tool in this project)."""
+    with bind.begin() as connection:
+        inspector = inspect(connection)
+        columns = {table: {c["name"] for c in inspector.get_columns(table)} for table in ("users", "automations", "automation_runs")}
+        if "business_sector" not in columns["users"]:
+            connection.execute(text("ALTER TABLE users ADD COLUMN business_sector VARCHAR"))
+        if "mfa_last_step" not in columns["users"]:
+            connection.execute(text("ALTER TABLE users ADD COLUMN mfa_last_step INTEGER"))
+        if "input_hash" not in columns["automation_runs"]:
+            connection.execute(text("ALTER TABLE automation_runs ADD COLUMN input_hash VARCHAR"))
+        if "approved_version" not in columns["automations"]:
+            connection.execute(text("ALTER TABLE automations ADD COLUMN approved_version INTEGER"))
+            # Keep existing approvals only when they match the configuration that was tested.
+            connection.execute(text(
+                "UPDATE automations SET approved_version = config_version "
+                "WHERE approved_at IS NOT NULL AND tested_version = config_version "
+                "AND status IN ('approved', 'active', 'paused')"
+            ))
+
+
+run_light_migrations()
 app = FastAPI(title="Copilote PME API")
 ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",") if origin.strip()]
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS", "DELETE"],
-    allow_headers=["Content-Type", "Authorization"],
-)
 _rate = {}
 
 
@@ -47,9 +62,19 @@ def enforce_security_configuration():
     validate_security_configuration()
 
 
-def rate_limit(request: Request):
+@app.on_event("startup")
+def apply_retention_policy():
+    db = SessionLocal()
+    try:
+        purge_expired(db)
+    finally:
+        db.close()
+
+
+def rate_limited(request: Request) -> bool:
+    """In-memory, per-process limiter (see README: use a shared store for several workers)."""
     if request.method == "OPTIONS" or request.url.path == "/":
-        return
+        return False
     ip = request.client.host if request.client else "unknown"
     now = time.time()
     window = 60
@@ -59,20 +84,35 @@ def rate_limit(request: Request):
         _rate[key] = []
     _rate[key] = [timestamp for timestamp in _rate[key] if now - timestamp < window]
     if len(_rate[key]) >= limit:
-        raise HTTPException(status_code=429, detail="Too many requests")
+        return True
     _rate[key].append(now)
+    return False
 
 
 @app.middleware("http")
 async def security_middleware(request: Request, call_next):
-    rate_limit(request)
-    response = await call_next(request)
+    # An HTTPException raised inside a middleware is not handled by FastAPI and became a 500.
+    if rate_limited(request):
+        response = JSONResponse(status_code=429, content={"detail": "Too many requests"})
+    elif csrf_violation(request.method, request.headers, f"{request.url.scheme}://{request.url.netloc}", ALLOWED_ORIGINS):
+        response = JSONResponse(status_code=403, content={"detail": {"code": "csrf_origin_rejected"}})
+    else:
+        response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Content-Security-Policy"] = "default-src 'self'"
     return response
 
+
+# Added last so it is the outermost middleware: 403/429 answers keep their CORS headers.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "OPTIONS", "DELETE"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 
 app.include_router(auth.router)
 app.include_router(mfa.router)
