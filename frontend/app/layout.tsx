@@ -3,7 +3,7 @@ import { ToastProvider } from "../context/ToastContext";
 import { LocaleProvider } from "../context/LocaleContext";
 import { SiteHeader } from "../components/SiteHeader";
 import { SiteFooter } from "../components/SiteFooter";
-export const metadata = { title: "Visa Copilot", description: "Assistant de préparation de dossier de visa — aucune garantie d’obtention." };
+export const metadata = { title: "Copilote PME", description: "Automatisations guidées pour petites entreprises exportatrices : préparer, tester, valider avant toute action." };
 export const viewport = { width: "device-width", initialScale: 1 };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -13,7 +13,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <ToastProvider>
             <div className="flex min-h-screen flex-col">
               <SiteHeader />
-              <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 focus:outline-none sm:px-6 sm:py-10">{children}</main>
+              <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 focus:outline-none sm:px-6 sm:py-10">{children}</main>
               <SiteFooter />
             </div>
           </ToastProvider>

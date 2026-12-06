@@ -6,10 +6,13 @@ import { usePathname } from "next/navigation";
 import { useLocale } from "../context/LocaleContext";
 import { useToast } from "../context/ToastContext";
 import { logout } from "../lib/auth";
-import type { Locale } from "../lib/i18n";
+import { APP_NAME, type Locale } from "../lib/i18n";
 
 const navigation = [
   { href: "/", key: "nav.home" },
+  { href: "/approvals", key: "nav.approvals" },
+  { href: "/activity", key: "nav.activity" },
+  { href: "/documents", key: "nav.documents" },
   { href: "/admin", key: "nav.admin" },
 ];
 
@@ -39,38 +42,21 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200 bg-white">
       <a href="#main-content" className="skip-link">{t("nav.skip")}</a>
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-6">
-        <Link href="/" className="inline-flex items-center gap-3 rounded-xl">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-6 lg:flex-nowrap">
+        <Link href="/" className="inline-flex shrink-0 items-center gap-3 rounded-xl">
           <span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-700 text-white" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" className="h-6 w-6" stroke="currentColor" strokeWidth="1.8">
-              <path d="M5 4.5h9.5L19 9v10.5H5z" strokeLinejoin="round" />
-              <path d="M14 4.5V9h5M8 13h8M8 16h5" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M4 7h6M14 7h6M4 17h6M14 17h6" strokeLinecap="round" />
+              <circle cx="12" cy="7" r="2" /><circle cx="12" cy="17" r="2" /><path d="M12 9v6" strokeLinecap="round" />
             </svg>
           </span>
           <span className="leading-tight">
-            <span className="block text-base font-bold tracking-tight text-slate-900">Visa Copilot</span>
-            <span className="hidden text-xs text-slate-600 sm:block">{t("nav.tagline")}</span>
+            <span className="block text-base font-bold tracking-tight text-slate-900">{APP_NAME}</span>
+            <span className="hidden text-xs text-slate-600 sm:block lg:hidden">{t("nav.tagline")}</span>
           </span>
         </Link>
 
-        <div className="flex w-full min-w-0 items-center justify-between gap-1 sm:w-auto sm:justify-end sm:gap-2">
-          {!onAuthPage && (
-            <nav aria-label={t("nav.aria")} className="me-auto flex items-center gap-1 sm:me-0">
-              {navigation.map(({ href, key }) => {
-                const active = href === "/" ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
-                return (
-                  <Link
-                    key={href}
-                    href={href}
-                    aria-current={active ? "page" : undefined}
-                    className={`inline-flex min-h-11 items-center whitespace-nowrap rounded-lg px-2.5 text-sm sm:px-3 font-medium transition-colors ${active ? "bg-blue-50 text-blue-800" : "text-slate-700 hover:bg-slate-100 hover:text-slate-950"}`}
-                  >
-                    {t(key)}
-                  </Link>
-                );
-              })}
-            </nav>
-          )}
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2 lg:order-3">
           <label htmlFor="site-language" className="sr-only">{t("nav.language")}</label>
           <select
             id="site-language"
@@ -91,6 +77,23 @@ export function SiteHeader() {
             </button>
           )}
         </div>
+          {!onAuthPage && (
+            <nav aria-label={t("nav.aria")} className="-mx-4 flex w-full items-center gap-1 overflow-x-auto px-4 lg:order-2 lg:mx-0 lg:w-auto lg:flex-1 lg:justify-end lg:px-0">
+              {navigation.map(({ href, key }) => {
+                const active = href === "/" ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+                return (
+                  <Link
+                    key={href}
+                    href={href}
+                    aria-current={active ? "page" : undefined}
+                    className={`inline-flex min-h-11 items-center whitespace-nowrap rounded-lg px-2.5 text-sm sm:px-3 font-medium transition-colors ${active ? "bg-blue-50 text-blue-800" : "text-slate-700 hover:bg-slate-100 hover:text-slate-950"}`}
+                  >
+                    {t(key)}
+                  </Link>
+                );
+              })}
+            </nav>
+          )}
       </div>
     </header>
   );

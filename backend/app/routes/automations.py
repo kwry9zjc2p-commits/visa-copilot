@@ -1,0 +1,493 @@
+"""Guided automations: catalog, profile, builder, test runs, approvals, history and kill switch.
+
+Error responses use machine-readable codes in ``detail`` (``{"code": ...}``) so the frontend can
+show a translated message; raw technical errors are never returned.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from ..auth import get_current_user
+from ..database import get_db
+from ..models import AuditLog, Automation, AutomationRun, Document, PendingAction, User
+from ..automation import catalog
+from ..automation.engine import (
+    MAX_DESCRIPTION_CHARS,
+    MAX_INPUT_CHARS,
+    AnswerError,
+    build_proposal,
+    default_answers,
+    match_request,
+    missing_integrations,
+    run_template,
+    validate_answers,
+    validate_trigger,
+)
+
+router = APIRouter(prefix="/api", tags=["automations"])
+
+ACTIVE_STATUSES = {"active"}
+MAX_AUTOMATIONS_PER_USER = 50
+
+
+def fail(status: int, code: str, **extra: Any) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, **extra})
+
+
+def lang_param(lang: str = Query("fr")) -> str:
+    return lang if lang in catalog.LANGS else "fr"
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def audit(db: Session, user: User, action: str, entity_type: str, entity_id: Any, details: str | None = None) -> None:
+    db.add(AuditLog(user_id=user.id, action=action, entity_type=entity_type, entity_id=str(entity_id), details=details))
+
+
+def iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
+def load(raw: str | None, fallback: Any) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return fallback
+
+
+def get_owned(db: Session, user: User, automation_id: int) -> Automation:
+    automation = db.query(Automation).filter(Automation.id == automation_id, Automation.user_id == user.id).first()
+    if not automation:
+        raise fail(404, "not_found")
+    return automation
+
+
+def user_document_ids(db: Session, user: User) -> set[str]:
+    return {doc_id for (doc_id,) in db.query(Document.id).filter(Document.user_id == user.id).all()}
+
+
+def run_dict(run: AutomationRun) -> dict[str, Any]:
+    return {
+        "id": run.id,
+        "kind": run.kind,
+        "status": run.status,
+        "config_version": run.config_version,
+        "input_excerpt": run.input_excerpt,
+        "output": load(run.output, {}),
+        "created_at": iso(run.created_at),
+    }
+
+
+def action_dict(action: PendingAction, automation_name: str | None = None) -> dict[str, Any]:
+    return {
+        "id": action.id,
+        "automation_id": action.automation_id,
+        "automation_name": automation_name,
+        "run_id": action.run_id,
+        "type": action.action_type,
+        "payload": load(action.payload, {}),
+        "status": action.status,
+        "execution": action.execution,
+        "decided_at": iso(action.decided_at),
+        "created_at": iso(action.created_at),
+    }
+
+
+def activation_blockers(automation: Automation) -> list[str]:
+    blockers: list[str] = []
+    trigger = load(automation.trigger, None)
+    if automation.status in ("draft", "configured"):
+        blockers.append("not_tested")
+    if automation.status in ("draft", "configured", "tested"):
+        blockers.append("not_approved")
+    if not trigger:
+        blockers.append("no_trigger")
+    elif missing_integrations(trigger["mode"], trigger.get("event")):
+        blockers.append("integration_required")
+    return blockers
+
+
+def automation_dict(db: Session, automation: Automation, lang: str, detailed: bool = False) -> dict[str, Any]:
+    answers = load(automation.answers, None)
+    trigger = load(automation.trigger, None)
+    pending = db.query(PendingAction).filter(PendingAction.automation_id == automation.id, PendingAction.status == "pending").count()
+    data: dict[str, Any] = {
+        "id": automation.id,
+        "name": automation.name,
+        "description": automation.description,
+        "template": catalog.localized_template_summary(automation.template_id, lang),
+        "status": automation.status,
+        "trigger": trigger,
+        "pending_actions": pending,
+        "created_at": iso(automation.created_at),
+        "updated_at": iso(automation.updated_at),
+        "approved_at": iso(automation.approved_at),
+    }
+    if detailed:
+        last_test = (
+            db.query(AutomationRun)
+            .filter(AutomationRun.automation_id == automation.id, AutomationRun.kind == "test")
+            .order_by(AutomationRun.id.desc())
+            .first()
+        )
+        data.update({
+            "questions": catalog.localized_questions(automation.template_id, lang),
+            "answers": answers if answers is not None else default_answers(automation.template_id),
+            "answers_saved": answers is not None,
+            "proposal": build_proposal(automation.template_id, answers, lang) if answers is not None else None,
+            "missing_integrations": [
+                {"id": cid, "label": catalog.pick(catalog.CONNECTIONS[cid]["label"], lang)}
+                for cid in (missing_integrations(trigger["mode"], trigger.get("event")) if trigger else [])
+            ],
+            "activation_blockers": activation_blockers(automation),
+            "last_test": run_dict(last_test) if last_test else None,
+            "test_is_current": automation.tested_version == automation.config_version and automation.tested_version is not None,
+        })
+    return data
+
+
+# --------------------------------------------------------------------------- catalog & profile
+@router.get("/catalog")
+def get_catalog(lang: str = Depends(lang_param)):
+    return {
+        "sectors": [catalog.localized_sector(key, lang) for key in catalog.SECTORS],
+        "trigger_modes": list(catalog.TRIGGER_MODES),
+        "event_sources": [{"id": key, "connection": conn, "label": catalog.pick(catalog.CONNECTIONS[conn]["label"], lang)} for key, conn in catalog.EVENT_SOURCES.items()],
+        "limits": {"description": MAX_DESCRIPTION_CHARS, "input": MAX_INPUT_CHARS},
+    }
+
+
+class SectorUpdate(BaseModel):
+    business_sector: str
+
+
+@router.get("/profile")
+def get_profile(user: User = Depends(get_current_user)):
+    return {"email": user.email, "is_admin": bool(user.is_admin), "mfa_enabled": bool(user.mfa_enabled), "business_sector": user.business_sector}
+
+
+@router.post("/profile/sector")
+def set_sector(payload: SectorUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if payload.business_sector not in catalog.SECTORS:
+        raise fail(400, "unknown_sector")
+    user.business_sector = payload.business_sector
+    audit(db, user, "profile.sector_changed", "user", user.id, payload.business_sector)
+    db.commit()
+    return {"business_sector": user.business_sector}
+
+
+# --------------------------------------------------------------------------- builder
+class MatchRequest(BaseModel):
+    description: str = Field(max_length=MAX_DESCRIPTION_CHARS)
+
+
+@router.post("/automations/match")
+def match(payload: MatchRequest, user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
+    result = match_request(payload.description, user.business_sector)
+    if result["status"] == "matched":
+        result["template"] = catalog.localized_template_summary(result["template_id"], lang)
+        result["alternatives"] = [catalog.localized_template_summary(tid, lang) for tid in result["alternatives"]]
+    return result
+
+
+class AutomationCreate(BaseModel):
+    template_id: str
+    description: str = Field(min_length=1, max_length=MAX_DESCRIPTION_CHARS)
+    name: str | None = Field(default=None, max_length=120)
+
+
+@router.post("/automations")
+def create_automation(payload: AutomationCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
+    template = catalog.TEMPLATES.get(payload.template_id)
+    if not template:
+        raise fail(400, "unknown_template")
+    if not user.business_sector:
+        raise fail(400, "sector_required")
+    if template["sector"] != user.business_sector:
+        raise fail(400, "template_not_for_sector")
+    if catalog.SECTORS[user.business_sector]["status"] == "coming_soon":
+        raise fail(400, "sector_unavailable")
+    if db.query(Automation).filter(Automation.user_id == user.id).count() >= MAX_AUTOMATIONS_PER_USER:
+        raise fail(409, "limit_reached")
+    name = (payload.name or "").strip() or catalog.pick(template["title"], lang)
+    automation = Automation(
+        user_id=user.id,
+        template_id=payload.template_id,
+        name=name,
+        description=payload.description.strip(),
+        status="draft",
+        trigger=json.dumps({"mode": "on_demand"}),
+    )
+    db.add(automation)
+    db.flush()
+    audit(db, user, "automation.created", "automation", automation.id, payload.template_id)
+    db.commit()
+    db.refresh(automation)
+    return automation_dict(db, automation, lang, detailed=True)
+
+
+@router.get("/automations/")
+@router.get("/automations")
+def list_automations(db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
+    items = db.query(Automation).filter(Automation.user_id == user.id).order_by(Automation.id.desc()).all()
+    return [automation_dict(db, item, lang) for item in items]
+
+
+@router.get("/automations/{automation_id}")
+def get_automation(automation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
+    return automation_dict(db, get_owned(db, user, automation_id), lang, detailed=True)
+
+
+class AnswersUpdate(BaseModel):
+    answers: dict[str, Any]
+
+
+@router.post("/automations/{automation_id}/answers")
+def save_answers(automation_id: int, payload: AnswersUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
+    automation = get_owned(db, user, automation_id)
+    if automation.status in ACTIVE_STATUSES:
+        raise fail(409, "pause_first")
+    try:
+        cleaned = validate_answers(automation.template_id, payload.answers, user_document_ids(db, user))
+    except AnswerError as error:
+        raise fail(422, "invalid_answer", field=error.question_id, reason=error.code)
+    if load(automation.answers, None) != cleaned:
+        automation.answers = json.dumps(cleaned)
+        automation.config_version += 1
+        automation.approved_at = None
+        automation.status = "configured"
+        audit(db, user, "automation.configured", "automation", automation.id)
+    db.commit()
+    db.refresh(automation)
+    return automation_dict(db, automation, lang, detailed=True)
+
+
+class RunRequest(BaseModel):
+    input_text: str = Field(min_length=1, max_length=MAX_INPUT_CHARS)
+
+
+def _execute(db: Session, user: User, automation: Automation, text: str, kind: str, lang: str) -> AutomationRun:
+    answers = load(automation.answers, None)
+    if answers is None:
+        raise fail(409, "not_configured")
+    if not text.strip():
+        raise fail(422, "empty_input")
+    reference_name = None
+    reference_id = answers.get("reference_document")
+    if reference_id:
+        doc = db.query(Document).filter(Document.id == reference_id, Document.user_id == user.id).first()
+        if not doc:
+            raise fail(409, "reference_missing")
+        reference_name = doc.filename
+    output = run_template(automation.template_id, answers, text, lang, reference_name)
+    status = "needs_review" if output["missing"] or "uncertain_values" in output["warnings"] else "completed"
+    run = AutomationRun(
+        automation_id=automation.id,
+        user_id=user.id,
+        kind=kind,
+        status=status,
+        config_version=automation.config_version,
+        input_excerpt=text.strip()[:160],
+        output=json.dumps(output, ensure_ascii=False),
+    )
+    db.add(run)
+    db.flush()
+    return run
+
+
+@router.post("/automations/{automation_id}/test")
+def test_automation(automation_id: int, payload: RunRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
+    """Dry run: shows what would be prepared. Proposed actions are previews and never queued."""
+    automation = get_owned(db, user, automation_id)
+    run = _execute(db, user, automation, payload.input_text, "test", lang)
+    automation.tested_version = automation.config_version
+    if automation.status in ("draft", "configured"):
+        automation.status = "tested"
+    audit(db, user, "automation.tested", "automation", automation.id, f"run:{run.id}")
+    db.commit()
+    db.refresh(run)
+    return run_dict(run)
+
+
+@router.post("/automations/{automation_id}/approve")
+def approve_automation(automation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
+    automation = get_owned(db, user, automation_id)
+    if automation.tested_version is None or automation.tested_version != automation.config_version:
+        raise fail(409, "not_tested")
+    if automation.status == "tested":
+        automation.status = "approved"
+    automation.approved_at = now()
+    audit(db, user, "automation.approved", "automation", automation.id)
+    db.commit()
+    db.refresh(automation)
+    return automation_dict(db, automation, lang, detailed=True)
+
+
+class TriggerUpdate(BaseModel):
+    mode: str
+    schedule: dict[str, Any] | None = None
+    event: str | None = None
+
+
+@router.post("/automations/{automation_id}/trigger")
+def set_trigger(automation_id: int, payload: TriggerUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
+    automation = get_owned(db, user, automation_id)
+    if automation.status in ACTIVE_STATUSES:
+        raise fail(409, "pause_first")
+    try:
+        config = validate_trigger(payload.mode, payload.schedule, payload.event)
+    except AnswerError as error:
+        raise fail(422, "invalid_trigger", field=error.question_id)
+    automation.trigger = json.dumps(config)
+    audit(db, user, "automation.trigger_set", "automation", automation.id, config["mode"])
+    db.commit()
+    db.refresh(automation)
+    return automation_dict(db, automation, lang, detailed=True)
+
+
+@router.post("/automations/{automation_id}/activate")
+def activate(automation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
+    automation = get_owned(db, user, automation_id)
+    if automation.status == "active":
+        return automation_dict(db, automation, lang, detailed=True)
+    blockers = activation_blockers(automation)
+    if automation.status == "paused":
+        blockers = [b for b in blockers if b not in ("not_tested", "not_approved")]
+    if blockers:
+        raise fail(409, blockers[0], blockers=blockers)
+    automation.status = "active"
+    automation.activated_at = now()
+    audit(db, user, "automation.activated", "automation", automation.id)
+    db.commit()
+    db.refresh(automation)
+    return automation_dict(db, automation, lang, detailed=True)
+
+
+@router.post("/automations/{automation_id}/pause")
+def pause(automation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
+    automation = get_owned(db, user, automation_id)
+    if automation.status != "active":
+        raise fail(409, "not_active")
+    automation.status = "paused"
+    audit(db, user, "automation.paused", "automation", automation.id)
+    db.commit()
+    db.refresh(automation)
+    return automation_dict(db, automation, lang, detailed=True)
+
+
+@router.post("/automations/pause-all")
+def pause_all(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Kill switch: suspends every active automation of the user in one call."""
+    items = db.query(Automation).filter(Automation.user_id == user.id, Automation.status == "active").all()
+    for automation in items:
+        automation.status = "paused"
+        audit(db, user, "automation.paused", "automation", automation.id, "pause_all")
+    db.commit()
+    return {"paused": len(items)}
+
+
+@router.post("/automations/{automation_id}/runs")
+def run_now(automation_id: int, payload: RunRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user), lang: str = Depends(lang_param)):
+    """On-demand live run. Consequential actions are queued for human approval, never executed."""
+    automation = get_owned(db, user, automation_id)
+    if automation.status != "active":
+        raise fail(409, "not_active")
+    trigger = load(automation.trigger, {"mode": "on_demand"})
+    if trigger.get("mode") != "on_demand":
+        raise fail(409, "integration_required")
+    run = _execute(db, user, automation, payload.input_text, "live", lang)
+    output = load(run.output, {})
+    for proposed in output.get("proposed_actions", []):
+        db.add(PendingAction(
+            automation_id=automation.id,
+            run_id=run.id,
+            user_id=user.id,
+            action_type=proposed["type"],
+            payload=json.dumps({"label": proposed.get("label"), **proposed.get("payload", {})}, ensure_ascii=False),
+        ))
+    audit(db, user, "automation.run", "automation", automation.id, f"run:{run.id}")
+    db.commit()
+    db.refresh(run)
+    return run_dict(run)
+
+
+@router.get("/automations/{automation_id}/runs")
+def list_runs(automation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    automation = get_owned(db, user, automation_id)
+    runs = db.query(AutomationRun).filter(AutomationRun.automation_id == automation.id).order_by(AutomationRun.id.desc()).limit(20).all()
+    return [run_dict(run) for run in runs]
+
+
+@router.delete("/automations/{automation_id}")
+def delete_automation(automation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    automation = get_owned(db, user, automation_id)
+    db.query(PendingAction).filter(PendingAction.automation_id == automation.id).delete()
+    db.query(AutomationRun).filter(AutomationRun.automation_id == automation.id).delete()
+    audit(db, user, "automation.deleted", "automation", automation.id, automation.template_id)
+    db.delete(automation)
+    db.commit()
+    return {"message": "deleted"}
+
+
+# --------------------------------------------------------------------------- approvals
+@router.get("/actions")
+def list_actions(status: str = Query("pending"), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    query = db.query(PendingAction).filter(PendingAction.user_id == user.id)
+    if status != "all":
+        if status not in ("pending", "approved", "rejected"):
+            raise fail(400, "invalid_status")
+        query = query.filter(PendingAction.status == status)
+    actions = query.order_by(PendingAction.id.desc()).limit(100).all()
+    names = {a.id: a.name for a in db.query(Automation).filter(Automation.user_id == user.id).all()}
+    return [action_dict(action, names.get(action.automation_id)) for action in actions]
+
+
+def _decide(db: Session, user: User, action_id: int, decision: str) -> dict[str, Any]:
+    action = db.query(PendingAction).filter(PendingAction.id == action_id, PendingAction.user_id == user.id).first()
+    if not action:
+        raise fail(404, "not_found")
+    if action.status != "pending":
+        raise fail(409, "already_decided")
+    action.status = decision
+    action.decided_at = now()
+    # No integration can execute the action yet: approving it hands it back to the user.
+    action.execution = "manual_required" if decision == "approved" else "not_executed"
+    audit(db, user, f"action.{decision}", "action", action.id, action.action_type)
+    db.commit()
+    db.refresh(action)
+    return action_dict(action)
+
+
+@router.post("/actions/{action_id}/approve")
+def approve_action(action_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return _decide(db, user, action_id, "approved")
+
+
+@router.post("/actions/{action_id}/reject")
+def reject_action(action_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return _decide(db, user, action_id, "rejected")
+
+
+# --------------------------------------------------------------------------- history
+@router.get("/activity")
+def activity(limit: int = Query(50, ge=1, le=200), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    entries = db.query(AuditLog).filter(AuditLog.user_id == user.id).order_by(AuditLog.id.desc()).limit(limit).all()
+    return [
+        {"id": e.id, "action": e.action, "entity_type": e.entity_type, "entity_id": e.entity_id, "created_at": iso(e.created_at)}
+        for e in entries
+    ]

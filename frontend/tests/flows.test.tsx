@@ -1,68 +1,10 @@
 import React from "react";
 import { screen, waitFor, fireEvent, act } from "@testing-library/react";
-import { Checklist } from "../components/Checklist";
 import { FileUpload } from "../components/FileUpload";
 import { renderWithProviders, jsonResponse, FakeXHR } from "./testUtils";
 
 jest.mock("../lib/auth", () => ({ authedFetch: jest.fn() }));
 const { authedFetch } = require("../lib/auth");
-
-describe("Checklist states", () => {
-  beforeEach(() => jest.clearAllMocks());
-
-  it("shows loading", () => {
-    authedFetch.mockImplementation(() => new Promise(() => {}));
-    renderWithProviders(<Checklist applicationId={1} destination="France" visaType="short_stay" />);
-    expect(screen.getByRole("status")).toHaveTextContent("Chargement…");
-  });
-
-  it("shows empty state", async () => {
-    authedFetch.mockResolvedValue(jsonResponse(200, { requirements: [] }));
-    renderWithProviders(<Checklist applicationId={1} destination="France" visaType="short_stay" />);
-    await waitFor(() => expect(screen.getByText(/Aucune exigence disponible/)).toBeInTheDocument());
-  });
-
-  it("shows a friendly error with a retry that reloads", async () => {
-    authedFetch.mockRejectedValueOnce(new Error("fail"));
-    renderWithProviders(<Checklist applicationId={1} destination="France" visaType="short_stay" />);
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Impossible de charger la checklist");
-    expect(alert).not.toHaveTextContent(/API|fail/);
-    authedFetch.mockResolvedValueOnce(jsonResponse(200, { requirements: [{ id: 1, label: "Passeport", status: "ok" }] }));
-    fireEvent.click(screen.getByRole("button", { name: "Réessayer" }));
-    expect(await screen.findByText("Passeport")).toBeInTheDocument();
-    expect(authedFetch).toHaveBeenCalledTimes(2);
-  });
-
-  it("explains unsupported combinations and points to official sources", async () => {
-    authedFetch.mockResolvedValue(jsonResponse(200, { status: "unsupported_combination", requirements: [] }));
-    renderWithProviders(<Checklist applicationId={1} destination="France" visaType="short_stay" />);
-    expect(await screen.findByText(/consulat ou de l’ambassade/)).toBeInTheDocument();
-  });
-
-  it("shows requirements with status, safe official source links and disclaimers", async () => {
-    authedFetch.mockResolvedValue(jsonResponse(200, {
-      requirements: [
-        { id: 1, label: "Passeport", status: "ok", source: { title: "Portail officiel", url: "https://example.org/visa", consulted_at: "2026-01-15 00:00:00", verification_status: "verified" } },
-        { id: 2, label: "Assurance", status: "a_confirmer", source: { title: "Lien suspect", url: "javascript:alert(1)", consulted_at: "2026-01-15", verification_status: "verified" } },
-        { id: 3, label: "Photo", status: "ok", source: null },
-      ],
-    }));
-    renderWithProviders(<Checklist applicationId={1} destination="France" visaType="short_stay" />);
-    expect(await screen.findByText("Passeport")).toBeInTheDocument();
-    expect(screen.getAllByText("À jour")).toHaveLength(2);
-    expect(screen.getByText("À confirmer")).toBeInTheDocument();
-    const link = screen.getByRole("link", { name: /Portail officiel/ });
-    expect(link).toHaveAttribute("href", "https://example.org/visa");
-    expect(link).toHaveAttribute("target", "_blank");
-    expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
-    expect(screen.queryByRole("link", { name: /Lien suspect/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/Source indisponible/)).toBeInTheDocument();
-    expect(screen.getAllByText(/15 janvier 2026/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/ne signifie pas que votre dossier est complet/)).toBeInTheDocument();
-    expect(screen.getByText(/auprès de la source officielle/)).toBeInTheDocument();
-  });
-});
 
 describe("FileUpload states", () => {
   const OriginalXHR = window.XMLHttpRequest;
@@ -80,7 +22,7 @@ describe("FileUpload states", () => {
 
   it("shows the backend storage warning", () => {
     renderWithProviders(<FileUpload />);
-    expect(screen.getByText(/envoyés au backend/)).toBeInTheDocument();
+    expect(screen.getByText(/envoyés au serveur/)).toBeInTheDocument();
   });
 
   it("shows a format error linked to the file input", () => {
@@ -140,6 +82,6 @@ describe("FileUpload states", () => {
     expect(await screen.findByText("Date d’expiration")).toBeInTheDocument();
     expect(screen.getByText("À vérifier")).toBeInTheDocument();
     expect(screen.getByText(/Champs non lus/)).toHaveTextContent("Montant");
-    expect(screen.getByText(/ne constitue pas une décision d’admissibilité/)).toBeInTheDocument();
+    expect(screen.getByText(/Extraction automatique indicative/)).toBeInTheDocument();
   });
 });

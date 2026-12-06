@@ -1,279 +1,187 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
-import { authedFetch } from "../lib/auth";
-import { API_URL } from "../lib/api";
-import { useToast } from "../context/ToastContext";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { Loader } from "../components/Loader";
+import { SectorPicker } from "../components/SectorPicker";
+import { EmptyState, ErrorState, Icon, PageHeader, StatusBadge } from "../components/ui";
 import { useLocale } from "../context/LocaleContext";
-import { Checklist } from "../components/Checklist";
-import { FileUpload } from "../components/FileUpload";
-import { DocumentLibrary } from "../components/DocumentLibrary";
+import { useToast } from "../context/ToastContext";
+import { api, post, type AutomationSummary, type Catalog, type Profile, type Sector } from "../lib/automations";
+import { errorKeyForResult } from "../lib/errors";
 
-type FieldName = "destination" | "purpose" | "duration" | "nationality" | "residence";
-type Values = Record<FieldName, string>;
+type State =
+  | { phase: "loading" }
+  | { phase: "error"; message: string }
+  | { phase: "ready"; profile: Profile; catalog: Catalog; automations: AutomationSummary[]; pending: number };
 
-const emptyValues: Values = { destination: "", purpose: "", duration: "", nationality: "", residence: "" };
-const fieldsByStep: FieldName[][] = [["destination"], ["purpose", "duration"], ["nationality", "residence"], []];
-const labelKey: Record<FieldName, string> = {
-  destination: "wizard.destination",
-  purpose: "wizard.purpose",
-  duration: "wizard.duration",
-  nationality: "wizard.nationality",
-  residence: "wizard.residence",
-};
-
-function ArrowIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 rtl:-scale-x-100" aria-hidden="true">
-      <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-export default function Home() {
-  const [step, setStep] = useState(0);
-  const [values, setValues] = useState<Values>(emptyValues);
-  const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
-  const [submitError, setSubmitError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [createdId, setCreatedId] = useState<number | null>(null);
-  const [libraryKey, setLibraryKey] = useState(0);
+export default function DashboardPage() {
+  const { t, locale, formatDate } = useLocale();
   const { showToast } = useToast();
-  const { t } = useLocale();
-  const steps = [t("wizard.step1"), t("wizard.step2"), t("wizard.step3"), t("wizard.step4")];
-  const wizardRef = useRef<HTMLElement>(null);
-  const wizardTitleRef = useRef<HTMLHeadingElement>(null);
-  const successRef = useRef<HTMLHeadingElement>(null);
-  const inputRefs = useRef<Partial<Record<FieldName, HTMLInputElement | null>>>({});
-  const stepChanged = useRef(false);
+  const [state, setState] = useState<State>({ phase: "loading" });
+  const [changingSector, setChangingSector] = useState(false);
+  const [confirmKill, setConfirmKill] = useState(false);
+  const [killing, setKilling] = useState(false);
 
-  useEffect(() => {
-    if (stepChanged.current) wizardTitleRef.current?.focus();
-  }, [step]);
-
-  useEffect(() => {
-    if (createdId !== null) successRef.current?.focus();
-  }, [createdId]);
-
-  function update(name: FieldName, value: string) {
-    setValues((current) => ({ ...current, [name]: value }));
-    if (errors[name]) setErrors((current) => ({ ...current, [name]: undefined }));
-  }
-
-  function goTo(target: number) {
-    stepChanged.current = true;
-    setErrors({});
-    setSubmitError("");
-    setStep(target);
-  }
-
-  function startNewApplication() {
-    if (createdId !== null) {
-      setCreatedId(null);
-      setValues(emptyValues);
-    }
-    stepChanged.current = true;
-    setErrors({});
-    setSubmitError("");
-    setStep(0);
-    window.setTimeout(() => {
-      wizardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      wizardTitleRef.current?.focus();
-    }, 50);
-  }
-
-  function validateStep(): boolean {
-    const next: Partial<Record<FieldName, string>> = {};
-    for (const name of fieldsByStep[step]) {
-      if (!values[name].trim()) next[name] = t(`wizard.error.${name}`);
-    }
-    setErrors(next);
-    const firstInvalid = fieldsByStep[step].find((name) => next[name]);
-    if (firstInvalid) inputRefs.current[firstInvalid]?.focus();
-    return !firstInvalid;
-  }
-
-  async function submit() {
-    if (submitting) return;
-    setSubmitting(true);
-    setSubmitError("");
-    try {
-      const response = await authedFetch(`${API_URL}/api/visas/`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          nationality: values.nationality.trim(),
-          destination: values.destination.trim(),
-          visa_type: "short_stay",
-          purpose: values.purpose.trim(),
-          duration: values.duration.trim(),
-          residence_country: values.residence.trim(),
-        }),
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok || !data || typeof data.id !== "number") throw new Error("create_failed");
-      setCreatedId(data.id);
-      showToast(t("home.created"), "success");
-    } catch {
-      setSubmitError(t("wizard.error.submit"));
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (step < steps.length - 1) {
-      if (validateStep()) goTo(step + 1);
+  const load = useCallback(async () => {
+    setState({ phase: "loading" });
+    const [profile, catalog, automations, actions] = await Promise.all([
+      api<Profile>("/api/profile"),
+      api<Catalog>("/api/catalog", {}, locale),
+      api<AutomationSummary[]>("/api/automations", {}, locale),
+      api<unknown[]>("/api/actions?status=pending"),
+    ]);
+    if (!profile.ok || !catalog.ok || !automations.ok || !actions.ok) {
+      const failed = [profile, catalog, automations, actions].find((r) => !r.ok);
+      setState({ phase: "error", message: failed && !failed.ok && failed.status !== 0 && failed.status < 500 ? t(errorKeyForResult(failed)) : t("dashboard.error") });
       return;
     }
-    void submit();
+    setState({ phase: "ready", profile: profile.data, catalog: catalog.data, automations: automations.data, pending: actions.data.length });
+  }, [locale, t]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function pauseAll() {
+    setKilling(true);
+    const result = await api<{ paused: number }>("/api/automations/pause-all", post());
+    setKilling(false);
+    setConfirmKill(false);
+    if (!result.ok) {
+      showToast(t(errorKeyForResult(result)), "error");
+      return;
+    }
+    showToast(t("dashboard.kill.done", { count: result.data.paused }), "success");
+    load();
   }
 
-  const stepLabel = t("wizard.stepOf", { current: step + 1, total: steps.length });
+  if (state.phase === "loading") return <Loader />;
+  if (state.phase === "error") return <ErrorState message={state.message} onRetry={load} />;
+
+  const { profile, catalog, automations, pending } = state;
+  const sector = profile.business_sector;
+
+  if (!sector || changingSector) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-6">
+        <PageHeader title={t("dashboard.title")} intro={t("dashboard.subtitle")} />
+        <SectorPicker
+          current={sector}
+          onSaved={(_value: Sector) => { setChangingSector(false); load(); }}
+          onCancel={sector ? () => setChangingSector(false) : undefined}
+        />
+      </div>
+    );
+  }
+
+  const sectorInfo = catalog.sectors.find((s) => s.id === sector);
+  const templates = sectorInfo?.templates ?? [];
+  const activeCount = automations.filter((a) => a.status === "active").length;
 
   return (
-    <div className="space-y-6 sm:space-y-8">
-      <section className="rounded-3xl bg-blue-950 px-6 py-8 text-white sm:px-10 sm:py-12" aria-labelledby="home-title">
-        <div className="max-w-3xl">
-          <h1 id="home-title" className="max-w-2xl text-balance text-3xl font-bold leading-tight tracking-tight sm:text-4xl lg:text-5xl">{t("home.title")}</h1>
-          <p className="mt-4 max-w-2xl text-base leading-7 text-blue-100 sm:text-lg">{t("home.subtitle")}</p>
-          <button type="button" onClick={startNewApplication} className="mt-7 inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 font-semibold text-blue-950 transition hover:bg-blue-50 focus-visible:ring-white focus-visible:ring-offset-blue-950">
-            {createdId !== null ? t("home.cta.done") : t("home.cta")}
-            <ArrowIcon />
-          </button>
-        </div>
-        <ol className="mt-9 grid max-w-3xl gap-3 border-t border-white/15 pt-5 text-sm sm:grid-cols-3">
-          {[t("wizard.step1"), t("wizard.step2"), t("wizard.step3")].map((label, index) => (
-            <li key={label} className="flex items-center gap-2 text-blue-100">
-              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white/15 text-xs font-bold text-white" aria-hidden="true">{index + 1}</span>{label}
-            </li>
-          ))}
-        </ol>
-      </section>
+    <div className="space-y-8">
+      <PageHeader
+        title={t("dashboard.title")}
+        intro={t("dashboard.subtitle")}
+        actions={templates.length > 0 ? (
+          <Link href="/automations/new" className="btn-primary inline-flex items-center gap-2"><Icon name="plus" />{t("dashboard.new")}</Link>
+        ) : undefined}
+      />
 
-      <section className="alert-warning flex gap-3" aria-labelledby="disclaimer-title">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 8v5m0 3h.01" strokeLinecap="round" />
-        </svg>
-        <div>
-          <h2 id="disclaimer-title" className="mb-2 font-semibold">{t("home.disclaimer.title")}</h2>
-          <ul className="list-disc space-y-1 ps-5 text-sm leading-relaxed">
-            <li>{t("home.disclaimer.1")}</li>
-            <li>{t("home.disclaimer.2")}</li>
-            <li>{t("home.disclaimer.3")}</li>
-          </ul>
-        </div>
-      </section>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-700">
+        <span>{t("sectorPicker.current", { sector: t(`sector.${sector}`) })}</span>
+        {sectorInfo && sectorInfo.status !== "available" && <span className="badge bg-slate-100 text-slate-800">{t(`sector.status.${sectorInfo.status}`)}</span>}
+        <button type="button" className="link min-h-11" onClick={() => setChangingSector(true)}>{t("sectorPicker.change")}</button>
+      </div>
+      {sectorInfo?.note && <p className="alert-warning text-sm">{sectorInfo.note}</p>}
 
-      {createdId !== null && (
-        <>
-          <div className="alert-success flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 ref={successRef} tabIndex={-1} className="font-semibold text-emerald-950 focus:outline-none">{t("home.created")}</h2>
-              <p className="mt-1 text-sm text-emerald-900" dir="auto">{t("home.created.detail", { id: createdId, destination: values.destination.trim() })}</p>
-            </div>
-            <button type="button" onClick={startNewApplication} className="btn-secondary">{t("home.cta.done")}</button>
-          </div>
-          <Checklist applicationId={createdId} destination={values.destination} visaType="short_stay" />
-        </>
-      )}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <section aria-labelledby="automations-title" className="min-w-0 space-y-4">
+          <h2 id="automations-title" className="sr-only">{t("dashboard.title")}</h2>
+          {automations.length === 0 ? (
+            <EmptyState title={t("dashboard.empty.title")}>
+              {templates.length ? t("dashboard.empty.text") : t("dashboard.templates.none")}
+            </EmptyState>
+          ) : (
+            <ul className="space-y-3">
+              {automations.map((item) => (
+                <li key={item.id}>
+                  <Link href={`/automations/${item.id}`} className="card group flex flex-col gap-3 transition hover:border-blue-300 hover:shadow-md sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 space-y-1">
+                      <p className="truncate font-semibold text-slate-950 group-hover:text-blue-800">{item.name}</p>
+                      <p className="text-sm text-slate-600">
+                        {item.template.title}
+                        {item.trigger && <> · {t(`mode.${item.trigger.mode}`)}</>}
+                        {item.updated_at && <> · {t("dashboard.item.updated", { date: formatDate(item.updated_at) })}</>}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {item.pending_actions > 0 && <span className="badge badge-review">{t("dashboard.item.pending", { count: item.pending_actions })}</span>}
+                      <StatusBadge status={item.status} />
+                      <Icon name="arrow" className="h-4 w-4 text-slate-400" />
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
 
-      {createdId === null && (
-        <section ref={wizardRef} id="wizard" className="card scroll-mt-24" aria-labelledby="wizard-title">
-          <form noValidate onSubmit={handleSubmit} className="space-y-6">
-            <div className="space-y-3">
-              <p className="text-sm font-medium text-slate-600">{stepLabel}</p>
-              <ol aria-label={t("wizard.aria")} className="grid grid-cols-4 gap-2">
-                {steps.map((label, index) => (
-                  <li key={label} aria-current={index === step ? "step" : undefined} className="space-y-1.5">
-                    <span aria-hidden="true" className={`block h-1.5 rounded-full transition-colors ${index <= step ? "bg-blue-700" : "bg-slate-200"}`} />
-                    <span className={`hidden text-xs sm:block ${index === step ? "font-semibold text-slate-900" : "text-slate-600"}`}>
-                      {label}
-                    </span>
-                    <span className="sr-only sm:hidden">{label}</span>
-                    {index < step && <span className="sr-only">({t("wizard.step.done")})</span>}
-                    {index === step && <span className="sr-only">({t("wizard.step.current")})</span>}
+          {templates.length > 0 && (
+            <section aria-labelledby="templates-title" className="space-y-3 pt-2">
+              <h2 id="templates-title" className="text-lg font-semibold text-slate-950">{t("dashboard.templates.title")}</h2>
+              <ul className="grid gap-3 md:grid-cols-2">
+                {templates.map((template) => (
+                  <li key={template.id} className="card flex flex-col gap-3">
+                    <div className="flex-1 space-y-1.5">
+                      <h3 className="font-semibold text-slate-950">{template.title}</h3>
+                      <p className="text-sm leading-relaxed text-slate-600">{template.description}</p>
+                    </div>
+                    <Link href={`/automations/new?template=${template.id}`} className="btn-secondary inline-flex items-center justify-center gap-2 py-2 text-sm" aria-label={`${t("dashboard.templates.start")} : ${template.title}`}>
+                      {t("dashboard.templates.start")}<Icon name="arrow" />
+                    </Link>
                   </li>
                 ))}
-              </ol>
-            </div>
-
-            <div className="space-y-1">
-              <h2 ref={wizardTitleRef} tabIndex={-1} id="wizard-title" className="text-xl font-bold tracking-tight text-slate-900 focus:outline-none sm:text-2xl">{steps[step]}</h2>
-              {step < 3 && <p className="text-sm text-slate-600">{t("common.requiredHint")}</p>}
-            </div>
-
-            {step < 3 && (
-              <div className="space-y-5">
-                {fieldsByStep[step].map((name) => (
-                  <div key={name}>
-                    <label htmlFor={name} className="field-label">{t(labelKey[name])}</label>
-                    <input
-                      ref={(node) => { inputRefs.current[name] = node; }}
-                      id={name}
-                      name={name}
-                      className="input"
-                      value={values[name]}
-                      required
-                      autoComplete="off"
-                      dir="auto"
-                      onChange={(event) => update(name, event.target.value)}
-                      placeholder={t(`wizard.example.${name}`)}
-                      aria-invalid={Boolean(errors[name])}
-                      aria-describedby={errors[name] ? `${name}-error` : undefined}
-                    />
-                    {errors[name] && <p id={`${name}-error`} className="field-error">{errors[name]}</p>}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {step === 3 && (
-              <div className="space-y-4">
-                <dl className="divide-y divide-slate-200 rounded-xl border border-slate-200">
-                  {(Object.keys(labelKey) as FieldName[]).map((name) => {
-                    const targetStep = fieldsByStep.findIndex((group) => group.includes(name));
-                    return (
-                      <div key={name} className="flex flex-wrap items-center justify-between gap-2 p-4">
-                        <div className="min-w-0">
-                          <dt className="text-sm text-slate-600">{t(labelKey[name])}</dt>
-                          <dd className="break-words font-semibold text-slate-900" dir="auto">{values[name]}</dd>
-                        </div>
-                        <button type="button" onClick={() => goTo(targetStep)} className="rounded-lg px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50">
-                          {t("wizard.edit")}<span className="sr-only"> — {t(labelKey[name])}</span>
-                        </button>
-                      </div>
-                    );
-                  })}
-                </dl>
-                <p className="text-sm text-slate-700">{t("wizard.review")}</p>
-              </div>
-            )}
-
-            {submitError && <p role="alert" className="alert-error text-sm">{submitError}</p>}
-
-            <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:justify-between">
-              {step > 0 ? (
-                <button type="button" onClick={() => goTo(step - 1)} disabled={submitting} className="btn-secondary">{t("wizard.back")}</button>
-              ) : <span className="hidden sm:block" />}
-              <button type="submit" disabled={submitting} aria-busy={submitting} className="btn-primary">
-                {step < steps.length - 1 ? (<>{t("wizard.next")}<ArrowIcon /></>) : submitting ? t("wizard.creating") : t("wizard.confirm")}
-              </button>
-            </div>
-          </form>
+              </ul>
+            </section>
+          )}
         </section>
-      )}
 
-      <section className="space-y-4" aria-labelledby="documents-title">
-        <div className="space-y-1">
-          <h2 id="documents-title" className="text-xl font-bold tracking-tight text-slate-900">{t("home.documents.title")}</h2>
-          <p className="text-sm text-slate-600">{t("home.documents.intro")}</p>
-        </div>
-        {createdId !== null && <FileUpload onUploaded={() => setLibraryKey((key) => key + 1)} />}
-        <DocumentLibrary refreshKey={libraryKey} />
-      </section>
+        <aside className="min-w-0 space-y-4">
+          <section aria-labelledby="pending-title" className="card space-y-2">
+            <h2 id="pending-title" className="font-semibold text-slate-950">{t("dashboard.pending.title")}</h2>
+            <p className="text-sm text-slate-700">{pending ? t("dashboard.pending.count", { count: pending }) : t("dashboard.pending.none")}</p>
+            {pending > 0 && <Link href="/approvals" className="link inline-flex min-h-11 items-center gap-1 text-sm">{t("dashboard.pending.link")}<Icon name="arrow" /></Link>}
+          </section>
+
+          <section aria-labelledby="kill-title" className="card space-y-3">
+            <h2 id="kill-title" className="flex items-center gap-2 font-semibold text-slate-950"><Icon name="pause" />{t("dashboard.kill.title")}</h2>
+            <p className="text-sm text-slate-700">{t("dashboard.kill.text")}</p>
+            {activeCount === 0 ? (
+              <p className="text-sm text-slate-500">{t("dashboard.kill.noneActive")}</p>
+            ) : confirmKill ? (
+              <div role="alertdialog" aria-labelledby="kill-confirm" className="space-y-3 rounded-xl bg-red-50 p-3">
+                <p id="kill-confirm" className="text-sm font-medium text-red-950">{t("dashboard.kill.confirm")}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={pauseAll} disabled={killing} aria-busy={killing} className="btn-danger py-2 text-sm">{t("dashboard.kill.yes")}</button>
+                  <button type="button" onClick={() => setConfirmKill(false)} className="btn-secondary py-2 text-sm">{t("common.cancel")}</button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" onClick={() => setConfirmKill(true)} className="btn-ghost-danger w-full">{t("dashboard.kill.button")}</button>
+            )}
+          </section>
+
+          <section aria-labelledby="guard-title" className="rounded-2xl bg-slate-900 p-5 text-slate-100">
+            <h2 id="guard-title" className="mb-3 flex items-center gap-2 font-semibold text-white"><Icon name="shield" />{t("dashboard.guardrails.title")}</h2>
+            <ul className="space-y-2 text-sm leading-relaxed">
+              {[1, 2, 3, 4].map((n) => (
+                <li key={n} className="flex items-start gap-2"><Icon name="check" className="mt-0.5 h-4 w-4 text-emerald-300" />{t(`dashboard.guardrails.${n}`)}</li>
+              ))}
+            </ul>
+          </section>
+        </aside>
+      </div>
     </div>
   );
 }

@@ -15,7 +15,11 @@ describe("SiteHeader", () => {
   it("offers a skip link, navigation and a logout control", () => {
     renderWithProviders(<SiteHeader />);
     expect(screen.getByRole("link", { name: "Aller au contenu principal" })).toHaveAttribute("href", "#main-content");
-    expect(screen.getByRole("link", { name: "Accueil" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Automatisations" })).toHaveAttribute("aria-current", "page");
+    for (const [name, href] of [["Validations", "/approvals"], ["Historique", "/activity"], ["Documents", "/documents"]]) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+    }
+    expect(screen.getByRole("link", { name: /Copilote PME/ })).toHaveAttribute("href", "/");
     expect(screen.getByRole("button", { name: "Se déconnecter" })).toBeInTheDocument();
   });
 

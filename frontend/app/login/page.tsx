@@ -6,9 +6,11 @@ import { authenticate, verifyMfaCode } from "../../lib/auth";
 import { errorKeyForStatus } from "../../lib/errors";
 import { useLocale } from "../../context/LocaleContext";
 import { EMAIL_PATTERN, meetsPasswordPolicy } from "../../lib/validation";
+import { SECTORS, type Sector } from "../../lib/automations";
 
 type Mode = "login" | "register";
-type FieldErrors = { email?: string; password?: string; code?: string };
+type FieldErrors = { email?: string; password?: string; code?: string; sector?: string };
+const COMING_SOON: Sector[] = ["agency", "other"];
 
 
 export default function Login() {
@@ -20,6 +22,8 @@ export default function Login() {
   // written to localStorage/sessionStorage and is cleared as soon as it is no longer needed.
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [sector, setSector] = useState<Sector | "">("");
+  const sectorRef = useRef<HTMLSelectElement>(null);
   const [mfa, setMfa] = useState(false);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,9 +55,11 @@ export default function Login() {
     if (!password) errors.password = t("login.error.passwordRequired");
     else if (mode === "register" && !meetsPasswordPolicy(password)) errors.password = t("login.error.passwordPolicy");
     setFieldErrors(errors);
+    if (mode === "register" && !sector) errors.sector = t("login.error.sector");
     if (errors.email) emailRef.current?.focus();
     else if (errors.password) passwordRef.current?.focus();
-    return !errors.email && !errors.password;
+    else if (errors.sector) sectorRef.current?.focus();
+    return !errors.email && !errors.password && !errors.sector;
   }
 
   async function handleCredentials(event: FormEvent<HTMLFormElement>) {
@@ -63,7 +69,7 @@ export default function Login() {
     if (!validateCredentials()) return;
     setBusy(true);
     try {
-      const outcome = await authenticate(mode, email.trim(), password);
+      const outcome = await authenticate(mode, email.trim(), password, mode === "register" ? sector || undefined : undefined);
       if (outcome.kind === "mfa") {
         setPassword("");
         setMfa(true);
@@ -213,6 +219,28 @@ export default function Login() {
               {showPasswordHint && <p id="password-hint" className="field-hint">{t("login.password.hint")}</p>}
               {fieldErrors.password && <p id="password-error" className="field-error">{fieldErrors.password}</p>}
             </div>
+            {mode === "register" && (
+              <div className="space-y-1.5">
+                <label htmlFor="sector" className="field-label">{t("login.sector")}</label>
+                <select
+                  id="sector"
+                  ref={sectorRef}
+                  value={sector}
+                  onChange={(event) => { setSector(event.target.value as Sector); setFieldErrors((current) => ({ ...current, sector: undefined })); }}
+                  aria-invalid={Boolean(fieldErrors.sector)}
+                  aria-describedby={fieldErrors.sector ? "sector-error" : "sector-hint"}
+                  className="input"
+                >
+                  <option value="">{t("login.sector.placeholder")}</option>
+                  {SECTORS.map((value) => (
+                    <option key={value} value={value}>
+                      {t(`sector.${value}`)}{COMING_SOON.includes(value) ? ` — ${t("sector.status.coming_soon")}` : value === "law_firm" ? ` — ${t("sector.status.limited")}` : ""}
+                    </option>
+                  ))}
+                </select>
+                {fieldErrors.sector ? <p id="sector-error" className="field-error">{fieldErrors.sector}</p> : <p id="sector-hint" className="field-hint">{t("login.sector.hint")}</p>}
+              </div>
+            )}
             <button type="submit" disabled={busy} aria-busy={busy} className="btn-primary w-full">
               {busy ? t("login.busy") : mode === "login" ? t("login.submit.login") : t("login.submit.register")}
             </button>

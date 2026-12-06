@@ -15,7 +15,7 @@ def setup(request:Request,db:Session=Depends(get_db),user=Depends(get_current_us
     user.mfa_secret=secret
     user.mfa_enabled=False
     db.commit()
-    uri=TOTP(secret).provisioning_uri(name=user.email,issuer_name="VisaCopilot")
+    uri=TOTP(secret).provisioning_uri(name=user.email,issuer_name="CopilotePME")
     img=qrcode.make(uri)
     buf=io.BytesIO();img.save(buf,format="PNG")
     b64=base64.b64encode(buf.getvalue()).decode()

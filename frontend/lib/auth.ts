@@ -13,14 +13,14 @@ export type AuthOutcome =
  * so the UI can map it to a localized message. Credentials are only sent in the request body
  * and are never persisted client-side (the session lives in HttpOnly cookies set by the API).
  */
-export async function authenticate(mode: "login" | "register", email: string, password: string): Promise<AuthOutcome> {
+export async function authenticate(mode: "login" | "register", email: string, password: string, sector?: string): Promise<AuthOutcome> {
   const response =
     mode === "register"
       ? await fetch(`${API_URL}/api/auth/register`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify(sector ? { email, password, business_sector: sector } : { email, password }),
         })
       : await fetch(`${API_URL}/api/auth/login`, {
           method: "POST",

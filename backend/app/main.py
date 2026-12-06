@@ -3,34 +3,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
 from .database import Base, engine
 from . import models
-from .routes import (
-    visas,
-    documents,
-    auth,
-    admin,
-    mfa,
-    dashboard,
-    review,
-    payments,
-    registry,
-    rules_admin,
-    questionnaire,
-    freshness,
-    draft,
-    refusal,
-    appointments,
-    sharing,
-)
+from .routes import documents, auth, admin, mfa, automations
 import os
 import time
 
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
-    application_columns = {column["name"] for column in inspect(connection).get_columns("visa_applications")}
-    for column_name in ("duration", "residence_country"):
-        if column_name not in application_columns:
-            connection.execute(text(f"ALTER TABLE visa_applications ADD COLUMN {column_name} VARCHAR"))
-app = FastAPI(title="Visa Copilot API")
+    # Lightweight migration for databases created before business sectors existed.
+    user_columns = {column["name"] for column in inspect(connection).get_columns("users")}
+    if "business_sector" not in user_columns:
+        connection.execute(text("ALTER TABLE users ADD COLUMN business_sector VARCHAR"))
+app = FastAPI(title="Copilote PME API")
 ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
@@ -93,20 +76,9 @@ async def security_middleware(request: Request, call_next):
 
 app.include_router(auth.router)
 app.include_router(mfa.router)
-app.include_router(visas.router)
 app.include_router(documents.router)
 app.include_router(admin.router)
-app.include_router(dashboard.router)
-app.include_router(review.router)
-app.include_router(payments.router)
-app.include_router(registry.router)
-app.include_router(rules_admin.router)
-app.include_router(questionnaire.router)
-app.include_router(freshness.router)
-app.include_router(draft.router)
-app.include_router(refusal.router)
-app.include_router(appointments.router)
-app.include_router(sharing.router)
+app.include_router(automations.router)
 
 
 @app.get("/")

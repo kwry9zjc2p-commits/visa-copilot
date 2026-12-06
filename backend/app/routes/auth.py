@@ -9,6 +9,7 @@ from ..models import User
 from ..schemas import UserCreate,Token
 from ..auth import hash_password,verify_password,create_access_token,create_refresh_token
 from ..token_store import revoke,is_revoked
+from ..automation.catalog import SECTORS
 import os,re
 REFRESH_SECRET=os.getenv("JWT_REFRESH_SECRET","change_me_refresh")
 ALGORITHM=os.getenv("JWT_ALG","HS256")
@@ -30,7 +31,9 @@ def validate_password(p:str):
 def register(user:UserCreate,response:Response,db:Session=Depends(get_db)):
     validate_password(user.password)
     if db.query(User).filter(User.email==user.email).first(): raise HTTPException(400,"Email already registered")
-    u=User(email=user.email,hashed_password=hash_password(user.password))
+    sector=user.business_sector
+    if sector is not None and sector not in SECTORS: raise HTTPException(400,"Unknown business sector")
+    u=User(email=user.email,hashed_password=hash_password(user.password),business_sector=sector)
     db.add(u);db.commit();db.refresh(u)
     access=create_access_token({"sub":u.email,"is_admin":u.is_admin}); refresh=create_refresh_token({"sub":u.email})
     set_cookies(response,access,refresh)

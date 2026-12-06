@@ -43,6 +43,24 @@ describe("Login page", () => {
     expect(authenticate).not.toHaveBeenCalled();
   });
 
+  it("requires a business sector on registration and sends it", async () => {
+    authenticate.mockResolvedValue({ kind: "ok" });
+    renderWithProviders(<Login />);
+    fireEvent.click(screen.getByRole("button", { name: "Je crée un compte" }));
+    fill("personne@example.com", "BonMotDePasse1");
+    fireEvent.click(screen.getByRole("button", { name: "Créer mon compte" }));
+    const sector = screen.getByLabelText("Votre activité");
+    expect(screen.getByText("Choisissez votre activité.")).toBeInTheDocument();
+    expect(sector).toHaveAttribute("aria-invalid", "true");
+    expect(sector).toHaveFocus();
+    expect(authenticate).not.toHaveBeenCalled();
+    expect(screen.getByRole("option", { name: /Agence.*Bientôt disponible/ })).toBeInTheDocument();
+
+    fireEvent.change(sector, { target: { value: "exporter" } });
+    fireEvent.click(screen.getByRole("button", { name: "Créer mon compte" }));
+    await waitFor(() => expect(authenticate).toHaveBeenCalledWith("register", "personne@example.com", "BonMotDePasse1", "exporter"));
+  });
+
   it("shows a clear message on wrong credentials (Enter submits the form)", async () => {
     authenticate.mockResolvedValue({ kind: "error", status: 401 });
     renderWithProviders(<Login />);

@@ -12,7 +12,6 @@ from ..auth import get_current_user
 from ..storage import save_file, delete_file
 from ..ocr import extract_text, OCRUnavailableError
 from ..quality import check_quality
-from ..verification import run_checks
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 ALLOWED_MIME = {"application/pdf", "image/jpeg", "image/png"}
@@ -168,22 +167,8 @@ def analyze(
         text=text[:2000],
         fields=fields,
         unread_fields=unread,
-        disclaimer="Extraction automatique indicative. Ne constitue pas une décision d'admissibilité ou de visa. Toute valeur ambiguë est marquée pour revue humaine.",
+        disclaimer="Extraction automatique indicative. Toute valeur ambiguë est marquée pour revue humaine.",
     ).model_dump()
-
-
-@router.post("/verify")
-def verify(
-    payload: dict,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    """Payload attendu : documents contenant des champs whitelistés, extraits et vérifiés."""
-    alerts = run_checks(payload.get("documents", []))
-    return {
-        "alerts": [alert.__dict__ for alert in alerts],
-        "disclaimer": "Vérifications déterministes. Ne constituent pas une décision d'admissibilité ou de visa.",
-    }
 
 
 @router.delete("/{doc_id}")
@@ -203,7 +188,7 @@ def delete(
 
 @router.get("/")
 def list_docs(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    docs = db.query(Document).filter(Document.user_id == user.id).all()
+    docs = db.query(Document).filter(Document.user_id == user.id).order_by(Document.created_at.desc()).all()
     return [
         {"id": doc.id, "filename": doc.filename, "mime_type": doc.mime_type, "size": doc.size}
         for doc in docs

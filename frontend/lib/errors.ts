@@ -14,3 +14,16 @@ export function errorKeyForStatus(status: number | undefined): MessageKey {
   if (status >= 500) return "errors.server";
   return "errors.generic";
 }
+
+const KNOWN_CODES = new Set([
+  "not_tested", "not_approved", "no_trigger", "integration_required", "pause_first", "not_active",
+  "not_configured", "empty_input", "reference_missing", "invalid_answer", "invalid_trigger",
+  "sector_required", "template_not_for_sector", "sector_unavailable", "limit_reached",
+  "already_decided", "unknown_template",
+]);
+
+/** Maps a machine-readable API error code (never the raw detail) to a localized key. */
+export function errorKeyForResult(result: { status: number; code?: string }): MessageKey {
+  if (result.code && KNOWN_CODES.has(result.code)) return `errors.code.${result.code}` as MessageKey;
+  return errorKeyForStatus(result.status);
+}

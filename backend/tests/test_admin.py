@@ -32,9 +32,9 @@ def test_admin_list_users(client):
     assert res.status_code==200
     assert isinstance(res.json(),list) or "items" in res.json()
 
-def test_admin_list_applications(client):
+def test_admin_list_automations(client):
     make_admin(client)
-    res=client.get("/api/admin/applications")
+    res=client.get("/api/admin/automations")
     assert res.status_code==200
 
 def test_admin_toggle_admin(client):

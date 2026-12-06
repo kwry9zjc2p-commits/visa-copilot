@@ -8,6 +8,7 @@ type LocaleContextType = {
   t: (key: string, vars?: TranslationVars) => string;
   dir: "ltr" | "rtl";
   formatDate: (value: string) => string;
+  formatDateTime: (value: string) => string;
   formatFileSize: (bytes: number) => string;
 };
 
@@ -46,6 +47,11 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
         const parsed = new Date(raw.includes("T") ? raw : raw.replace(" ", "T"));
         if (Number.isNaN(parsed.getTime())) return raw;
         return new Intl.DateTimeFormat(tag, { day: "numeric", month: "long", year: "numeric" }).format(parsed);
+      },
+      formatDateTime: (raw) => {
+        const parsed = new Date(raw);
+        if (Number.isNaN(parsed.getTime())) return raw;
+        return new Intl.DateTimeFormat(tag, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(parsed);
       },
       formatFileSize: (bytes) => {
         const unit = bytes >= 1024 * 1024 ? "megabyte" : "kilobyte";

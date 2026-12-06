@@ -40,18 +40,18 @@ def test_login_wrong_password(client):
     assert res.status_code==401
 
 def test_protected_route_without_token(client):
-    res=client.get("/api/visas/")
+    res=client.get("/api/automations/")
     assert res.status_code==401
 
 def test_protected_route_with_token(client):
     client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
-    res=client.get("/api/visas/")
+    res=client.get("/api/automations/")
     assert res.status_code==200
 
 def test_logout_revokes(client):
     client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
     client.post("/api/auth/logout")
-    res=client.get("/api/visas/")
+    res=client.get("/api/automations/")
     assert res.status_code==401
 
 def test_refresh_rotates(client):
