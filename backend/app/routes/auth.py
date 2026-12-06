@@ -5,7 +5,6 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
-from jose import JWTError
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -17,11 +16,20 @@ from ..auth import (
     create_access_token,
     create_mfa_challenge_token,
     create_refresh_token,
+    MFA_AUDIENCE,
+    JWTError,
     decode_token,
+    find_user_by_email,
+    get_current_user,
     hash_password,
+    invalidate_sessions,
+    normalize_email,
     refresh_days,
-    verify_password,
+    session_claims,
+    user_for_session,
+    verify_password_or_dummy,
 )
+from .. import rate_limit
 from ..automation.catalog import SECTORS
 from ..database import get_db
 from ..models import AuthChallenge, User
@@ -41,8 +49,21 @@ class MFAVerify(BaseModel):
     email: str | None = None
 
 
+LOCAL_ENVIRONMENTS = {"dev", "development", "test", "local"}
+
+
+def environment() -> str:
+    # Fail closed: without an explicit local ENV, production rules apply (Secure cookies, checks).
+    return os.getenv("ENV", "production").strip().lower()
+
+
 def _secure() -> bool:
-    return os.getenv("ENV", "dev").strip().lower() not in {"dev", "development", "test", "local"}
+    return environment() not in LOCAL_ENVIRONMENTS
+
+
+def client_ip(request: Request) -> str:
+    # Behind a reverse proxy, run uvicorn with --proxy-headers --forwarded-allow-ips=<proxy ip>.
+    return request.client.host if request.client else "unknown"
 
 
 def set_cookies(response: Response, access: str, refresh: str):
@@ -52,8 +73,9 @@ def set_cookies(response: Response, access: str, refresh: str):
 
 
 def issue_session(response: Response, user: User):
-    access = create_access_token({"sub": user.email, "is_admin": user.is_admin})
-    refresh = create_refresh_token({"sub": user.email})
+    claims = session_claims(user)
+    access = create_access_token(claims)
+    refresh = create_refresh_token(claims)
     set_cookies(response, access, refresh)
 
 
@@ -73,21 +95,33 @@ def _utc(value: datetime) -> datetime:
 
 
 @router.post("/register")
-def register(user: UserCreate, response: Response, db: Session = Depends(get_db)):
+def register(user: UserCreate, request: Request, response: Response, db: Session = Depends(get_db)):
+    rate_limit.enforce(db, rate_limit.register_ip_limit(), client_ip(request))
     validate_password(user.password)
-    if db.query(User).filter(User.email == user.email).first(): raise HTTPException(400, "Email already registered")
+    email = normalize_email(user.email)
+    # Self-service sign-up has to say the address is taken; the per-IP limit above slows enumeration.
+    if find_user_by_email(db, email): raise HTTPException(400, "Email already registered")
     sector = user.business_sector
     if sector is not None and sector not in SECTORS: raise HTTPException(400, "Unknown business sector")
-    u = User(email=user.email, hashed_password=hash_password(user.password), business_sector=sector)
+    u = User(email=email, hashed_password=hash_password(user.password), business_sector=sector)
     db.add(u); db.commit(); db.refresh(u)
     issue_session(response, u)
     return {"message": "registered"}
 
 
 @router.post("/login")
-def login(response: Response, form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
-    u = db.query(User).filter(User.email == form.username).first()
-    if not u or not verify_password(form.password, u.hashed_password): raise HTTPException(401, "Invalid credentials")
+def login(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    email, ip = normalize_email(form.username), client_ip(request)
+    account_limit, ip_limit = rate_limit.login_account_limit(), rate_limit.login_ip_limit()
+    # Same answer whether or not the account exists, so the lock does not reveal registered e-mails.
+    if rate_limit.is_blocked(db, account_limit, email) or rate_limit.is_blocked(db, ip_limit, ip):
+        raise HTTPException(429, rate_limit.TOO_MANY)
+    u = find_user_by_email(db, email)
+    if not verify_password_or_dummy(form.password, u):
+        rate_limit.record(db, account_limit, email)
+        rate_limit.record(db, ip_limit, ip)
+        raise HTTPException(401, "Invalid credentials")
+    rate_limit.reset(db, account_limit, email)
     if u.mfa_enabled:
         # Password verified: hand out a short-lived, single-use challenge instead of a session.
         jti = uuid.uuid4().hex
@@ -111,10 +145,8 @@ def mfa_verify(payload: MFAVerify, request: Request, response: Response, db: Ses
     if not token:
         raise invalid
     try:
-        claims = decode_token(token, SECRET_KEY)
+        claims = decode_token(token, SECRET_KEY, audience=MFA_AUDIENCE, expected_type="mfa_challenge")
     except JWTError:
-        raise invalid
-    if claims.get("type") != "mfa_challenge":
         raise invalid
     challenge = db.get(AuthChallenge, claims.get("jti"))
     if (
@@ -131,10 +163,15 @@ def mfa_verify(payload: MFAVerify, request: Request, response: Response, db: Ses
     if payload.email is not None and payload.email.strip().lower() != u.email.lower():
         raise invalid
 
+    # Per-account limit across every challenge: new logins cannot reset the TOTP guess budget.
+    mfa_limit = rate_limit.mfa_account_limit()
+    if rate_limit.is_blocked(db, mfa_limit, str(u.id)):
+        raise HTTPException(429, rate_limit.TOO_MANY)
     step = verify_totp(decrypt_secret(u.mfa_secret), payload.code, u.mfa_last_step)
     if step is None:
         challenge.attempts += 1
         db.commit()
+        rate_limit.record(db, mfa_limit, str(u.id))
         raise HTTPException(401, "Invalid code")
     # Atomic single use: only one concurrent request can consume the challenge.
     consumed = (
@@ -147,6 +184,7 @@ def mfa_verify(payload: MFAVerify, request: Request, response: Response, db: Ses
         raise invalid
     u.mfa_last_step = step
     db.commit()
+    rate_limit.reset(db, mfa_limit, str(u.id))
     response.delete_cookie(key=MFA_COOKIE, path="/api/auth")
     issue_session(response, u)
     return {"message": "logged_in"}
@@ -157,13 +195,12 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
     token = request.cookies.get("vc_refresh")
     if not token: raise HTTPException(401, "No refresh token")
     try:
-        payload = decode_token(token, REFRESH_SECRET)
+        payload = decode_token(token, REFRESH_SECRET, expected_type="refresh")
     except JWTError:
         raise HTTPException(401, "Invalid refresh token")
-    if payload.get("type") != "refresh": raise HTTPException(401, "Invalid token type")
     if is_revoked(db, payload.get("jti")): raise HTTPException(401, "Refresh token revoked")
-    u = db.query(User).filter(User.email == payload.get("sub")).first()
-    if not u: raise HTTPException(401, "User not found")
+    u = user_for_session(db, payload)
+    if not u: raise HTTPException(401, "Invalid refresh token")
     revoke(db, payload.get("jti"), datetime.fromtimestamp(payload["exp"], timezone.utc))
     issue_session(response, u)
     return {"message": "refreshed"}
@@ -174,7 +211,7 @@ def _revoke_cookie(db: Session, token: str | None, key: str) -> None:
         return
     try:
         claims = decode_token(token, key, verify_exp=False)
-    except JWTError:
+    except (JWTError, RuntimeError):
         return
     if claims.get("exp"):
         revoke(db, claims.get("jti"), datetime.fromtimestamp(claims["exp"], timezone.utc))
@@ -188,3 +225,18 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     response.delete_cookie(key="vc_refresh", path="/api/auth")
     response.delete_cookie(key=MFA_COOKIE, path="/api/auth")
     return {"message": "logged_out"}
+
+
+def clear_session_cookies(response: Response) -> None:
+    response.delete_cookie(key="vc_token", path="/")
+    response.delete_cookie(key="vc_refresh", path="/api/auth")
+    response.delete_cookie(key=MFA_COOKIE, path="/api/auth")
+
+
+@router.post("/logout-all")
+def logout_all(response: Response, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Invalidate every session of the account, on every device (e.g. after a suspected leak)."""
+    invalidate_sessions(user)
+    db.commit()
+    clear_session_cookies(response)
+    return {"message": "logged_out_everywhere"}

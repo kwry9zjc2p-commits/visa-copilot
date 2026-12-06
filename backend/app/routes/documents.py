@@ -7,12 +7,15 @@ import re
 from datetime import timezone
 from pydantic import BaseModel
 from typing import Optional
+import unicodedata
+from sqlalchemy import func
 from ..database import get_db
 from ..models import User, Document, DossierDocument, ChecklistItem
 from ..auth import get_current_user
 from ..storage import save_file, delete_file
 from ..ocr import extract_text, OCRUnavailableError
 from ..quality import check_quality, QualityUnavailableError
+from .. import rate_limit
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 ALLOWED_MIME = {"application/pdf", "image/jpeg", "image/png"}
@@ -21,6 +24,9 @@ ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png"}
 EXT_MIME = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 MAX_SIZE = 10 * 1024 * 1024
 READ_CHUNK_SIZE = 64 * 1024
+# Per-account storage quotas, so one account cannot fill the disk.
+MAX_DOCUMENTS_PER_USER = int(os.getenv("MAX_DOCUMENTS_PER_USER", "500"))
+MAX_STORAGE_BYTES_PER_USER = int(os.getenv("MAX_STORAGE_MB_PER_USER", "500")) * 1024 * 1024
 ALLOWED_FIELDS = ("nom", "date_expiration", "devise", "montant")  # ordered: stable API output
 CURRENCY_RE = r"EUR|USD|TND|GBP|MAD|DZD|CHF|CAD|€|£"
 NUMBER_RE = r"\d{1,3}(?:[ \u00a0.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?"
@@ -92,6 +98,14 @@ async def read_upload_limited(file: UploadFile) -> bytes:
     return bytes(content)
 
 
+def display_filename(raw: str | None) -> str:
+    """Name shown to the user only (files are stored under a random id). Strips directories,
+    control and bidirectional-override characters that could disguise the real extension."""
+    name = os.path.basename((raw or "").replace("\\", "/"))
+    name = "".join(ch for ch in name if unicodedata.category(ch) not in {"Cc", "Cf"}).strip()
+    return name[:255] or "document"
+
+
 def doc_dict(doc: Document, dossier_ids: list[int]) -> dict:
     created = doc.created_at
     if created is not None and created.tzinfo is None:
@@ -110,13 +124,18 @@ async def upload(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    original_name = (file.filename or "document").replace("\\", "/")
-    filename = os.path.basename(original_name)[:255]
+    rate_limit.enforce(db, rate_limit.upload_user_limit(), str(user.id))
+    filename = display_filename(file.filename)
     ext = os.path.splitext(filename)[1].lower()
     if ext not in ALLOWED_EXT:
         raise HTTPException(400, "Extension non autorisée")
+    count, used = db.query(func.count(Document.id), func.coalesce(func.sum(Document.size), 0)).filter(Document.user_id == user.id).one()
+    if count >= MAX_DOCUMENTS_PER_USER:
+        raise HTTPException(409, "Nombre maximal de documents atteint : supprimez des documents inutiles.")
 
     content = await read_upload_limited(file)
+    if used + len(content) > MAX_STORAGE_BYTES_PER_USER:
+        raise HTTPException(409, "Espace de stockage du compte plein : supprimez des documents inutiles.")
     mime_type = magic.from_buffer(content, mime=True)
     if mime_type not in ALLOWED_MIME:
         raise HTTPException(400, "Type MIME non autorisé")

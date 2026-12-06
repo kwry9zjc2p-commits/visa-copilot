@@ -15,7 +15,13 @@ export async function middleware(req: NextRequest) {
   }
   if (isAdminPage && token) {
     try {
-      const { payload } = await jwtVerify(token, secret);
+      // Display guard only: the API checks the role on every admin request.
+      const { payload } = await jwtVerify(token, secret, {
+        algorithms: ["HS256", "HS384", "HS512"],
+        issuer: process.env.JWT_ISSUER || "copilote-pme",
+        audience: "copilote-pme-api",
+      });
+      if (payload.type !== "access") throw new Error("wrong token type");
       if (!payload.is_admin) {
         return NextResponse.redirect(new URL("/", req.url));
       }

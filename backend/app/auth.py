@@ -1,6 +1,17 @@
+"""JWT sessions (PyJWT) and password hashing.
+
+Every token carries an issuer, an audience, a type, an identifier (``jti``), issue/expiry
+dates and, for sessions, the account id (``uid``) and session version (``ver``). Decoding
+checks all of them: an expired token, a token of another type (refresh used as access, MFA
+challenge used as session...), another audience or issuer, or a token issued before the
+account's sessions were invalidated is refused.
+"""
+
 from fastapi import Depends, HTTPException, status, Request
-from jose import JWTError, jwt
+import jwt
+from jwt import InvalidTokenError
 from passlib.context import CryptContext
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from .database import get_db
 from .models import User
@@ -11,9 +22,19 @@ from datetime import datetime, timedelta, timezone
 
 SECRET_KEY = os.getenv("JWT_SECRET", "change_me")
 REFRESH_SECRET = os.getenv("JWT_REFRESH_SECRET", "change_me_refresh")
+ALLOWED_ALGORITHMS = {"HS256", "HS384", "HS512"}
 ALGORITHM = os.getenv("JWT_ALG", "HS256")
+ISSUER = os.getenv("JWT_ISSUER", "copilote-pme")
+SESSION_AUDIENCE = "copilote-pme-api"
+MFA_AUDIENCE = "copilote-pme-mfa"
 MFA_CHALLENGE_MINUTES = 5
+REQUIRED_CLAIMS = ["exp", "iat", "iss", "aud", "sub", "jti", "type"]
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# Compared when the account does not exist, so a failed login takes the same time either way.
+_DUMMY_HASH = pwd_context.hash("not-a-real-password-" + uuid.uuid4().hex)
+
+# Kept for the existing imports: JWT decoding errors.
+JWTError = InvalidTokenError
 
 
 def hash_password(p):
@@ -24,6 +45,22 @@ def verify_password(p, h):
     return pwd_context.verify(p, h)
 
 
+def verify_password_or_dummy(password: str, user: User | None) -> bool:
+    """Constant-work password check: unknown accounts still cost one bcrypt comparison."""
+    if user is None:
+        pwd_context.verify(password, _DUMMY_HASH)
+        return False
+    return verify_password(password, user.hashed_password)
+
+
+def normalize_email(value: str) -> str:
+    return (value or "").strip().lower()
+
+
+def find_user_by_email(db: Session, email: str) -> User | None:
+    return db.query(User).filter(func.lower(User.email) == normalize_email(email)).first()
+
+
 def access_minutes() -> int:
     return int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 15))
 
@@ -32,10 +69,24 @@ def refresh_days() -> int:
     return int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", 7))
 
 
-def _encode(data: dict, lifetime: timedelta, token_type: str, key: str) -> str:
-    to_encode = data.copy()
-    to_encode.update({"exp": datetime.now(timezone.utc) + lifetime, "type": token_type, "jti": uuid.uuid4().hex})
-    return jwt.encode(to_encode, key, algorithm=ALGORITHM)
+def _algorithm() -> str:
+    if ALGORITHM not in ALLOWED_ALGORITHMS:
+        raise RuntimeError("JWT_ALG must be HS256, HS384 or HS512")
+    return ALGORITHM
+
+
+def _encode(claims: dict, lifetime: timedelta, token_type: str, key: str, audience: str = SESSION_AUDIENCE) -> str:
+    now = datetime.now(timezone.utc)
+    payload = dict(claims)
+    payload.update({
+        "iss": ISSUER, "aud": audience, "type": token_type, "jti": uuid.uuid4().hex,
+        "iat": now, "exp": now + lifetime,
+    })
+    return jwt.encode(payload, key, algorithm=_algorithm())
+
+
+def session_claims(user: User) -> dict:
+    return {"sub": user.email, "uid": user.id, "ver": user.token_version or 0, "is_admin": bool(user.is_admin)}
 
 
 def create_access_token(data: dict):
@@ -43,17 +94,39 @@ def create_access_token(data: dict):
 
 
 def create_refresh_token(data: dict):
-    return _encode(data, timedelta(days=refresh_days()), "refresh", REFRESH_SECRET)
+    claims = {k: v for k, v in data.items() if k != "is_admin"}
+    return _encode(claims, timedelta(days=refresh_days()), "refresh", REFRESH_SECRET)
 
 
 def create_mfa_challenge_token(user_id: int, jti: str, expires_at: datetime) -> str:
     """Signed proof that the password step succeeded. Bound to one stored, single-use challenge."""
-    payload = {"sub": str(user_id), "type": "mfa_challenge", "jti": jti, "exp": expires_at}
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    payload = {
+        "sub": str(user_id), "type": "mfa_challenge", "jti": jti, "exp": expires_at,
+        "iat": datetime.now(timezone.utc), "iss": ISSUER, "aud": MFA_AUDIENCE,
+    }
+    return jwt.encode(payload, SECRET_KEY, algorithm=_algorithm())
 
 
-def decode_token(token: str, key: str, verify_exp: bool = True) -> dict:
-    return jwt.decode(token, key, algorithms=[ALGORITHM], options={"verify_exp": verify_exp})
+def decode_token(token: str, key: str, verify_exp: bool = True, audience: str = SESSION_AUDIENCE,
+                 expected_type: str | None = None) -> dict:
+    claims = jwt.decode(
+        token, key, algorithms=[_algorithm()], audience=audience, issuer=ISSUER,
+        options={"verify_exp": verify_exp, "require": REQUIRED_CLAIMS},
+        leeway=0,
+    )
+    if expected_type is not None and claims.get("type") != expected_type:
+        raise InvalidTokenError("unexpected token type")
+    return claims
+
+
+def user_for_session(db: Session, claims: dict) -> User | None:
+    """The account a session token belongs to, or None if it was replaced or invalidated."""
+    user = db.get(User, claims.get("uid")) if isinstance(claims.get("uid"), int) else None
+    if user is None or user.email != claims.get("sub"):
+        return None
+    if (user.token_version or 0) != claims.get("ver"):
+        return None
+    return user
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)):
@@ -62,14 +135,12 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="Not authenticated")
     creds = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
     try:
-        payload = decode_token(token, SECRET_KEY)
-    except JWTError:
-        raise creds
-    if payload.get("type") != "access" or payload.get("sub") is None:
+        payload = decode_token(token, SECRET_KEY, expected_type="access")
+    except InvalidTokenError:
         raise creds
     if is_revoked(db, payload.get("jti")):
         raise HTTPException(status_code=401, detail="Token revoked")
-    user = db.query(User).filter(User.email == payload["sub"]).first()
+    user = user_for_session(db, payload)
     if user is None:
         raise creds
     return user
@@ -79,3 +150,8 @@ def get_current_admin(user: User = Depends(get_current_user)):
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="Admin access required")
     return user
+
+
+def invalidate_sessions(user: User) -> None:
+    """Every access/refresh token issued before this call stops working (caller commits)."""
+    user.token_version = (user.token_version or 0) + 1

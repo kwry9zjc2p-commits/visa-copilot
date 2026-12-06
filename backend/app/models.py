@@ -14,6 +14,8 @@ class User(Base):
     # Last TOTP time step accepted, so a code cannot be replayed within its validity window.
     mfa_last_step = Column(Integer, nullable=True)
     business_sector = Column(String, nullable=True)
+    # Incremented to invalidate every session of the account (MFA change, role change, logout everywhere).
+    token_version = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -119,6 +121,14 @@ class AuthChallenge(Base):
     attempts = Column(Integer, nullable=False, default=0)
     consumed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class RateLimitBucket(Base):
+    """Fixed-window counter for sensitive endpoints, shared by every process (key = SHA-256 digest)."""
+    __tablename__ = "rate_limit_buckets"
+    key = Column(String, primary_key=True)
+    hits = Column(Integer, nullable=False, default=0)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
 class Dossier(Base):

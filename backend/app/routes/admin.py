@@ -2,7 +2,7 @@ from fastapi import APIRouter,Depends,Query,HTTPException
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User,Automation
-from ..auth import get_current_admin
+from ..auth import get_current_admin, invalidate_sessions
 from ..retention import policy as retention_policy, purge_expired
 import logging
 logger=logging.getLogger("uvicorn")
@@ -29,6 +29,8 @@ def toggle_admin(user_id:int,db:Session=Depends(get_db),admin=Depends(get_curren
     if not u: raise HTTPException(404,"User not found")
     if u.id==admin.id: raise HTTPException(400,"Cannot change own role")
     u.is_admin=not u.is_admin
+    # Sessions issued with the previous role stop working (the is_admin claim is used by the UI).
+    invalidate_sessions(u)
     db.commit()
     # Identifiers only: e-mail addresses are personal data and stay out of the logs.
     logger.info("Admin %s toggled admin role for user %s", admin.id, u.id)

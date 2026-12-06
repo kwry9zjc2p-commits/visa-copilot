@@ -8,7 +8,7 @@ What the purge does:
   (``pending``) action, so nothing waiting for the user's decision disappears silently;
 - deletes *closed* actions decided before the cutoff: rejected ones and approved ones the user
   marked as done manually. Approved actions still waiting to be done by the user are kept;
-- deletes expired revoked-token entries and expired MFA login challenges.
+- deletes expired revoked-token entries, expired MFA login challenges and expired rate-limit counters.
 
 What it does not touch: user accounts, automations and their configuration, uploaded documents
 (deleted only by the user), order/shipment dossiers with their checklist and document links
@@ -93,6 +93,8 @@ def purge_expired(db: Session, now: datetime | None = None, user_id: int | None 
         deleted_challenges = db.query(AuthChallenge).filter(AuthChallenge.expires_at < now).delete(synchronize_session=False)
         db.commit()
         purge_tokens(db, now)
+        from .rate_limit import purge_expired as purge_rate_limits
+        purge_rate_limits(db, now)
     return {"runs": deleted_runs, "actions": deleted_actions, "challenges": deleted_challenges}
 
 

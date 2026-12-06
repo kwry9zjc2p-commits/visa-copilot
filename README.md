@@ -77,15 +77,56 @@ Aucune intégration réelle n'est branchée dans cette version. Les modes planif
 
 ## Sécurité
 
-- **MFA** : après le mot de passe, `/api/auth/login` renvoie un défi signé (cookie HttpOnly `vc_mfa`, 5 minutes, usage unique, 5 essais). `/api/auth/mfa/verify` exige ce défi : une adresse e-mail et un code TOTP seuls ne suffisent pas. Un code TOTP déjà utilisé est refusé. Relancer la configuration MFA ne la désactive plus ; la désactivation exige un code valide.
-- **Secret TOTP** : chiffré en base si `MFA_ENCRYPTION_KEY` (clé Fernet) est défini ; sinon stocké en clair (anciens secrets lisibles dans les deux cas). Recommandé en production.
-- **Jetons** : chaque jeton porte un identifiant (`jti`). La déconnexion et la rotation du jeton de renouvellement enregistrent la révocation en base : elle vaut pour tous les processus et survit à un redémarrage.
-- **CSRF** : les requêtes POST/PUT/PATCH/DELETE dont l'en-tête `Origin` (ou `Referer`) n'est ni l'API ni une origine de `ALLOWED_ORIGINS` sont refusées (403), en plus des cookies `SameSite`.
-- **Limitation de débit** : réponse 429 au-delà de `RATE_LIMIT_PER_MIN` requêtes par minute, par IP et par route. Le compteur est en mémoire, propre à chaque processus : avec plusieurs workers, la limite effective est multipliée ; un stockage partagé (Redis, par exemple) serait nécessaire pour une limite globale.
+- **Connexion** : un échec renvoie toujours « Invalid credentials », et un compte inexistant coûte le même calcul bcrypt qu'un compte existant (pas de différence de durée révélant les adresses inscrites). Les adresses e-mail sont comparées sans tenir compte de la casse. L'inscription, elle, indique qu'une adresse est déjà prise (nécessaire en libre-service) ; elle est limitée par IP.
+- **Limites de tentatives (partagées, en base)** : comptées dans la table `rate_limit_buckets`, donc communes à tous les processus et conservées après un redémarrage, sans Redis. Les clés sont des empreintes SHA-256 (ni e-mail ni IP en clair). Réponse 429 « Trop de tentatives » :
+  - connexion : `LOGIN_MAX_FAILURES_PER_ACCOUNT` échecs par compte (10 / 15 min, même avec le bon mot de passe ensuite, et de la même façon pour une adresse inexistante) et `LOGIN_MAX_FAILURES_PER_IP` (50 / 15 min) ;
+  - codes MFA : `MFA_MAX_FAILURES_PER_ACCOUNT` (10 / 15 min) par compte, tous défis confondus, y compris l'activation et la désactivation ;
+  - inscription : `REGISTER_MAX_PER_IP_PER_HOUR` (20) ; import de documents : `UPLOAD_MAX_PER_USER_PER_HOUR` (120).
+  - Pas de réinitialisation de mot de passe dans cette version (aucun endpoint) : à limiter de la même façon si elle est ajoutée.
+- **Limite générale** : `RATE_LIMIT_PER_MIN` requêtes par minute, par IP et par route (les identifiants dans l'URL sont regroupés). Ce compteur reste en mémoire, par processus, et sa taille est bornée : il lisse les rafales, les limites de sécurité ci-dessus ne dépendent pas de lui.
+- **Adresse IP derrière un proxy** : lancer uvicorn avec `--proxy-headers --forwarded-allow-ips=<IP du proxy>`, sinon tous les utilisateurs partagent l'IP du proxy pour les limites par IP.
+- **MFA** : après le mot de passe, `/api/auth/login` renvoie un défi signé (cookie HttpOnly `vc_mfa`, audience dédiée, 5 minutes, usage unique, 5 essais). `/api/auth/mfa/verify` exige ce défi : une adresse e-mail et un code TOTP seuls ne suffisent pas. Un code TOTP déjà utilisé est refusé. Relancer la configuration MFA ne la désactive plus ; la désactivation exige un code valide.
+- **Secret TOTP** : chiffré en base avec `MFA_ENCRYPTION_KEY` (clé Fernet), obligatoire en production. Sans clé (développement uniquement), il est stocké en clair.
+- **Jetons (PyJWT)** : émetteur (`JWT_ISSUER`, `copilote-pme` par défaut), audience, type, `jti`, dates d'émission et d'expiration, identifiant du compte et version de session sont exigés et vérifiés. Un jeton expiré, d'un autre type (renouvellement utilisé comme accès, défi MFA utilisé comme session), d'une autre audience ou signé `none` est refusé. Algorithmes acceptés : HS256, HS384, HS512.
+- **Révocation** : la déconnexion et la rotation du jeton de renouvellement enregistrent la révocation en base (tous processus, après redémarrage). L'activation ou la désactivation de la MFA, un changement de rôle par un administrateur et `POST /api/auth/logout-all` (« se déconnecter partout ») invalident toutes les sessions existantes du compte ; la session courante est renouvelée après un changement MFA. Les sessions ouvertes avant cette version doivent se reconnecter une fois.
+- **Cookies** : HttpOnly, `SameSite=Lax` (`Strict` pour le défi MFA), `Secure` dès que `ENV` n'est pas `dev`, `development`, `test` ou `local`.
+- **CSRF** : les requêtes POST/PUT/PATCH/DELETE dont l'en-tête `Origin` (ou `Referer`) n'est ni l'API ni une origine de `ALLOWED_ORIGINS` sont refusées (403), y compris l'origine `null`, en plus des cookies `SameSite`.
+- **CORS** : seules les origines de `ALLOWED_ORIGINS` reçoivent les en-têtes CORS ; méthodes GET, POST, PATCH, DELETE.
+- **Taille des requêtes** : 1 Mo par défaut (`MAX_BODY_BYTES`), 10 Mo (+ enveloppe multipart) pour l'import de document ; refus 413 avant lecture complète, y compris sans `Content-Length`.
+- **En-têtes** : l'API envoie `Cache-Control: no-store`, une CSP `default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, et HSTS hors développement. Le frontend (`frontend/next.config.js`) envoie une CSP limitant scripts, images et connexions à lui-même et à l'API, interdit l'affichage dans une iframe et masque `X-Powered-By`. La CSP garde `'unsafe-inline'` pour les scripts car Next.js injecte des scripts en ligne sans nonce.
+- **Erreurs** : une erreur interne renvoie « Internal Server Error » sans trace ni chemin.
+
+### Démarrage en production
+
+`ENV` vaut `production` par défaut : oublier la variable ne passe pas en mode développement. Hors `dev`/`development`/`test`/`local`, l'API refuse de démarrer si :
+
+- `JWT_SECRET` ou `JWT_REFRESH_SECRET` est absent, vaut une valeur d'exemple, fait moins de 32 caractères, ou si les deux sont identiques ;
+- `JWT_ALG` n'est pas HS256, HS384 ou HS512 ;
+- `ALLOWED_ORIGINS` est vide, contient `*`, une origine en `http://` ou un chemin ;
+- `MFA_ENCRYPTION_KEY` est absente ou n'est pas une clé Fernet valide.
+
+En local, définir explicitement `ENV=dev`.
+
+### Données conservées
+
+| Donnée | Où | Durée |
+|---|---|---|
+| Compte (e-mail, empreinte bcrypt du mot de passe, secteur, rôle, MFA, version de session) | `users` | jusqu'à suppression manuelle (pas de suppression de compte dans l'interface) |
+| Secret TOTP (chiffré en production) | `users.mfa_secret` | tant que la MFA est active |
+| Fichiers importés | `STORAGE_DIR`, nommés par identifiant aléatoire, permissions 0600, non servis publiquement | jusqu'à suppression par l'utilisateur |
+| Texte lu par l'OCR | non enregistré (renvoyé une seule fois, 2 000 caractères au plus) | — |
+| Texte collé dans un dossier | non enregistré ; seules les valeurs retenues (à vérifier) le sont | — |
+| Exécutions : extrait masqué (120 caractères), empreinte HMAC, résultat (champs, brouillons) | `automation_runs` | `RETENTION_DAYS` (365 par défaut), sauf action non terminée |
+| Actions terminées | `pending_actions` | `RETENTION_DAYS` |
+| Dossiers, checklists, liens de documents | `dossiers`, `checklist_items`, `dossier_documents` | jusqu'à suppression par l'utilisateur |
+| Journal d'activité (type d'opération, identifiants, noms de champs ; jamais le texte traité) | `audit_logs` | non purgé |
+| Jetons révoqués, défis MFA, compteurs de tentatives | `revoked_tokens`, `auth_challenges`, `rate_limit_buckets` | jusqu'à leur expiration (purge au démarrage et via la purge de rétention) |
+
+Aucun mot de passe, jeton, secret ni contenu de document n'est écrit dans les journaux applicatifs (le changement de rôle journalise seulement des identifiants).
 
 ## Documents
 
-- Formats acceptés : PDF, JPEG, PNG, 10 Mo maximum ; le type détecté doit correspondre à l'extension. Chaque utilisateur ne voit que ses documents.
+- Formats acceptés : PDF, JPEG, PNG, 10 Mo maximum ; le type détecté doit correspondre à l'extension. Chaque utilisateur ne voit que ses documents. Quotas par compte : `MAX_DOCUMENTS_PER_USER` (500) et `MAX_STORAGE_MB_PER_USER` (500 Mo). Le nom affiché est nettoyé (dossiers, caractères de contrôle et d'inversion de sens retirés) ; le fichier est stocké sous un identifiant aléatoire.
 - Chaque document affiche sa date d'ajout, son état d'analyse (« Non analysé », « Analyse indisponible », « Aucun texte lisible », « À vérifier manuellement ») et le nombre de dossiers auxquels il est joint.
 - **OCR** : aucun moteur n'est configuré par défaut ; l'analyse répond alors 503 avec un message explicite (« Analyse indisponible »), sans inventer de données. Un moteur Tesseract optionnel existe pour les images (pas pour les PDF).
 - **Contrôle de qualité visuelle** : non implémenté ; l'API répond 503 (indisponible) plutôt que de renvoyer des résultats fictifs.
@@ -115,6 +156,7 @@ pip install -r requirements.txt
 export JWT_SECRET="une_valeur_longue_et_aleatoire"
 export JWT_REFRESH_SECRET="une_autre_valeur_longue_et_aleatoire"
 export DATABASE_URL="sqlite:///./app.db"
+export ENV=dev   # sans cette ligne, les règles de production s'appliquent
 uvicorn app.main:app --reload
 ```
 
