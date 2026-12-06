@@ -27,7 +27,7 @@ export function PageHeader({ title, intro, actions }: { title: string; intro?: s
   return (
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="max-w-2xl space-y-2">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">{title}</h1>
+        <h1 className="text-2xl font-semibold tracking-[-0.035em] text-slate-950 sm:text-3xl">{title}</h1>
         {intro && <p className="leading-relaxed text-slate-600">{intro}</p>}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>}
@@ -49,7 +49,7 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
 
 export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-8 text-center">
+    <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-8 text-center shadow-[0_1px_3px_rgba(17,17,17,0.03)]">
       <p className="font-semibold text-slate-900">{title}</p>
       {children && <div className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-slate-600">{children}</div>}
     </div>
