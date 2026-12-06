@@ -5,15 +5,31 @@
   html { scroll-behavior: smooth; }
   body { @apply text-slate-900 antialiased; }
   button, input, select, textarea { font: inherit; }
-  :focus-visible { @apply outline-none ring-2 ring-blue-500 ring-offset-2; }
+  :focus-visible { @apply outline-none ring-2 ring-blue-600 ring-offset-2; }
   ::selection { @apply bg-blue-100 text-blue-950; }
+  input, textarea { caret-color: theme("colors.blue.700"); }
+  a { text-underline-offset: 3px; }
+  [dir="rtl"] body, :lang(ar) { line-height: 1.7; }
 }
 @layer components {
-  .btn-primary { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 font-semibold text-white shadow-sm transition hover:bg-primary-dark hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60; }
-  .btn-secondary { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60; }
-  .card { @apply rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7; }
-  .input { @apply min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-slate-900 transition placeholder:text-slate-400 hover:border-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100; }
-  .alert-warning { @apply rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950; }
+  .btn-primary { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 font-semibold text-white shadow-sm transition hover:bg-primary-dark hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-primary disabled:hover:shadow-sm; }
+  .btn-secondary { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 font-semibold text-slate-800 transition hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60; }
+  .btn-danger { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-red-700 px-4 py-2.5 font-semibold text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-60; }
+  .btn-ghost-danger { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60; }
+  .card { @apply rounded-2xl border border-slate-200 bg-white p-5 sm:p-7; }
+  .input { @apply min-h-11 w-full rounded-xl border border-slate-400 bg-white px-3 py-2.5 text-slate-900 transition placeholder:text-slate-500 hover:border-slate-500 focus:border-blue-600; }
+  .input[aria-invalid="true"] { @apply border-red-700 bg-red-50/40; }
+  .field-label { @apply mb-1.5 block text-sm font-semibold text-slate-800; }
+  .field-hint { @apply mt-1.5 text-sm text-slate-600; }
+  .field-error { @apply mt-1.5 flex items-start gap-1.5 text-sm font-medium text-red-700; }
+  .alert-warning { @apply rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950; }
+  .alert-error { @apply rounded-xl border border-red-200 bg-red-50 p-4 text-red-900; }
+  .alert-success { @apply rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950; }
+  .badge { @apply inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold; }
+  .badge-ok { @apply bg-emerald-100 text-emerald-900; }
+  .badge-review { @apply bg-amber-100 text-amber-900; }
+  .link { @apply font-medium text-blue-800 underline decoration-blue-300 underline-offset-2 hover:decoration-blue-800; }
+  .skip-link { @apply sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:font-semibold focus:text-blue-900 focus:shadow-lg; }
 }
 @keyframes slideIn{from{transform:translateY(1rem);opacity:0}to{transform:translateY(0);opacity:1}}
 @keyframes slideOut{from{transform:translateY(0);opacity:1}to{transform:translateY(1rem);opacity:0}}

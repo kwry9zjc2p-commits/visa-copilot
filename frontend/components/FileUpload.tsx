@@ -3,27 +3,31 @@
 import { useRef, useState } from "react";
 import { authedFetch } from "../lib/auth";
 import { API_URL } from "../lib/api";
+import { errorKeyForStatus } from "../lib/errors";
+import type { MessageKey } from "../lib/i18n";
 import { useToast } from "../context/ToastContext";
 import { useLocale } from "../context/LocaleContext";
 
-type AnalysisField = {
-  field: string;
-  value: string | null;
-  needs_review: boolean;
-};
+type AnalysisField = { field: string; value: string | null; needs_review: boolean };
+type AnalysisResult = { fields: AnalysisField[]; unread_fields: string[]; disclaimer?: string };
 
-type AnalysisResult = {
-  fields: AnalysisField[];
-  unread_fields: string[];
-  disclaimer: string;
-};
+const ACCEPT = ".pdf,.jpg,.jpeg,.png";
+const MAX_SIZE = 10 * 1024 * 1024;
+const KNOWN_FIELDS = new Set(["nom", "date_expiration", "devise", "montant"]);
 
-function responseDetail(response: Response, payload: unknown, fallback: string): string {
-  if (payload && typeof payload === "object" && "detail" in payload) {
-    const detail = (payload as { detail?: unknown }).detail;
-    if (typeof detail === "string") return detail;
-  }
-  return `${fallback} (HTTP ${response.status}).`;
+/** Upload failures: never surface the backend `detail`, only localized guidance. */
+export function uploadErrorKey(status: number): MessageKey {
+  if (status === 400 || status === 415) return "upload.error.rejected";
+  if (status === 413) return "upload.error.size";
+  if (status === 0 || status === 401 || status === 403 || status === 429 || status >= 500) return errorKeyForStatus(status);
+  return "upload.error.import";
+}
+
+export function analysisErrorKey(status: number): MessageKey {
+  if (status === 503) return "upload.error.ocrUnavailable";
+  if (status === 422) return "upload.error.unreadable";
+  if (status === 401) return "errors.session";
+  return "upload.error.analysis";
 }
 
 export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => void }) {
@@ -32,44 +36,72 @@ export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => voi
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [consentError, setConsentError] = useState(false);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const consentRef = useRef<HTMLInputElement>(null);
   const { showToast } = useToast();
-  const { t } = useLocale();
-  const accept = ".pdf,.jpg,.jpeg,.png";
-  const maxSize = 10 * 1024 * 1024;
+  const { t, formatFileSize } = useLocale();
+
+  function resetInput() {
+    if (inputRef.current) inputRef.current.value = "";
+  }
 
   function validate(candidate: File) {
     const extension = `.${candidate.name.split(".").pop()?.toLowerCase()}`;
-    if (!accept.split(",").includes(extension)) {
-      setError(t("upload.error.format"));
+    let message = "";
+    if (!ACCEPT.split(",").includes(extension)) message = t("upload.error.format");
+    else if (candidate.size === 0) message = t("upload.empty");
+    else if (candidate.size > MAX_SIZE) message = t("upload.error.size");
+    if (message) {
+      setError(message);
       setFile(null);
-      return false;
-    }
-    if (candidate.size === 0) {
-      setError(t("upload.empty"));
-      setFile(null);
-      return false;
-    }
-    if (candidate.size > maxSize) {
-      setError(t("upload.error.size"));
-      setFile(null);
+      resetInput();
       return false;
     }
     setError("");
     return true;
   }
 
+  function select(candidate: File | undefined) {
+    setAnalysis(null);
+    if (candidate && validate(candidate)) setFile(candidate);
+  }
+
   function handleDrop(event: React.DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setDragOver(false);
-    const candidate = event.dataTransfer.files?.[0];
-    if (candidate && validate(candidate)) setFile(candidate);
+    if (uploading || analyzing) return;
+    select(event.dataTransfer.files?.[0]);
+  }
+
+  async function analyze(docId: string) {
+    setAnalyzing(true);
+    try {
+      const response = await authedFetch(`${API_URL}/api/documents/analyze/${encodeURIComponent(docId)}`, { method: "POST" });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload || !Array.isArray(payload.fields)) {
+        setError(t(response.ok ? "upload.error.analysis" : analysisErrorKey(response.status)));
+        return;
+      }
+      setAnalysis({ fields: payload.fields, unread_fields: Array.isArray(payload.unread_fields) ? payload.unread_fields : [] });
+    } catch {
+      setError(t("upload.error.analysis"));
+    } finally {
+      setAnalyzing(false);
+    }
   }
 
   function handleUpload() {
     if (!file || uploading || analyzing) return;
+    if (!consent) {
+      setConsentError(true);
+      consentRef.current?.focus();
+      return;
+    }
     setUploading(true);
     setProgress(0);
     setError("");
@@ -85,43 +117,33 @@ export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => voi
       if (event.lengthComputable) setProgress(Math.round((event.loaded / event.total) * 100));
     };
 
-    xhr.onload = async () => {
+    xhr.onload = () => {
       setUploading(false);
+      xhrRef.current = null;
       if (xhr.status < 200 || xhr.status >= 300) {
-        try {
-          const payload = JSON.parse(xhr.responseText);
-          setError(typeof payload.detail === "string" ? payload.detail : t("upload.fail"));
-        } catch {
-          setError(t("upload.error.import"));
-        }
-        xhrRef.current = null;
+        setError(t(uploadErrorKey(xhr.status)));
         return;
       }
-
+      let docId: string | undefined;
       try {
-        const document = JSON.parse(xhr.responseText) as { id?: string };
-        if (!document.id) throw new Error(t("upload.error.import"));
-        onUploaded?.(document.id);
-        setFile(null);
-        showToast(t("upload.success"), "success");
-        setAnalyzing(true);
-
-        const response = await authedFetch(`${API_URL}/api/documents/analyze/${document.id}`, { method: "POST" });
-        const payload = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(responseDetail(response, payload, t("upload.fail")));
-        setAnalysis(payload as AnalysisResult);
-      } catch (caught) {
-        const message = caught instanceof Error ? caught.message : t("upload.fail");
-        setError(`${t("upload.error.analysis")} ${message}`);
-      } finally {
-        setAnalyzing(false);
-        xhrRef.current = null;
+        docId = (JSON.parse(xhr.responseText) as { id?: string }).id;
+      } catch { /* handled below */ }
+      if (!docId) {
+        setError(t("upload.error.import"));
+        return;
       }
+      setFile(null);
+      resetInput();
+      // Consent is given per document.
+      setConsent(false);
+      showToast(t("upload.success"), "success");
+      onUploaded?.(docId);
+      void analyze(docId);
     };
 
     xhr.onerror = () => {
       setUploading(false);
-      setError(t("upload.error.network"));
+      setError(t("errors.network"));
       xhrRef.current = null;
     };
     xhr.onabort = () => {
@@ -136,75 +158,128 @@ export function FileUpload({ onUploaded }: { onUploaded?: (docId: string) => voi
     xhrRef.current?.abort();
     setUploading(false);
     setProgress(0);
-    setFile(null);
   }
 
+  function handleRemove() {
+    setFile(null);
+    setError("");
+    resetInput();
+  }
+
+  const busy = uploading || analyzing;
+  const fileDescribedBy = ["file-help", error ? "upload-error" : null].filter(Boolean).join(" ");
+
   return (
-    <section className="card space-y-4" aria-labelledby="upload-title">
-      <h2 id="upload-title" className="text-xl font-bold">{t("upload.title")}</h2>
-      <div className="alert-warning text-sm leading-relaxed" role="note">
-        {t("upload.storage.warning")}
+    <section className="card space-y-5" aria-labelledby="upload-title">
+      <h3 id="upload-title" className="text-lg font-bold tracking-tight text-slate-900">{t("upload.title")}</h3>
+
+      <div className="alert-warning flex gap-3 text-sm leading-relaxed" role="note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" aria-hidden="true">
+          <path d="M12 9v4m0 3h.01M10.3 4.3 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0Z" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <p>{t("upload.storage.warning")}</p>
       </div>
+
       <div
-        onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+        onDragOver={(event) => { event.preventDefault(); if (!busy) setDragOver(true); }}
         onDragLeave={() => setDragOver(false)}
         onDrop={handleDrop}
-        className={`rounded-xl border-2 border-dashed p-6 text-center transition-colors ${dragOver ? "border-primary bg-primary-light" : "border-slate-300 bg-slate-50"}`}
+        className={`rounded-xl border-2 border-dashed p-6 text-center transition-colors ${dragOver ? "border-blue-600 bg-blue-50" : "border-slate-300 bg-slate-50"}`}
       >
-        <p>{t("upload.drop")}</p>
+        <p className="text-sm text-slate-700">{t("upload.drop")}</p>
         <input
+          ref={inputRef}
           id="document-file"
           type="file"
-          accept={accept}
-          aria-describedby="file-help"
+          accept={ACCEPT}
+          disabled={busy}
+          aria-describedby={fileDescribedBy}
+          aria-invalid={Boolean(error) && !file}
           aria-label={t("upload.choose")}
-          onChange={(event) => {
-            const candidate = event.target.files?.[0];
-            if (candidate && validate(candidate)) setFile(candidate);
-          }}
+          onChange={(event) => select(event.target.files?.[0])}
           className="peer sr-only"
         />
-        <label htmlFor="document-file" className="btn-secondary mt-3 cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500">{t("upload.choose")}</label>
-        <p id="file-help" className="mt-3 text-xs text-slate-500">{t("upload.formats")}</p>
+        <label htmlFor="document-file" className="btn-secondary mt-3 cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-blue-600 peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-60">
+          {t("upload.choose")}
+        </label>
+        <p id="file-help" className="mt-3 text-sm text-slate-600">{t("upload.formats")}</p>
       </div>
 
       {file && (
-        <div className="space-y-2">
-          <p className="text-sm">{file.name} ({(file.size / 1024 / 1024).toFixed(2)} Mo)</p>
-          {uploading && (
-            <div aria-live="polite">
+        <div className="space-y-4 rounded-xl border border-slate-200 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <p className="min-w-0 text-slate-800">
+              <span className="text-slate-600">{t("upload.selected")}</span>{" "}
+              <span className="break-all font-semibold" dir="auto">{file.name}</span>{" "}
+              <span className="whitespace-nowrap text-slate-600">({formatFileSize(file.size)})</span>
+            </p>
+            {!uploading && <button type="button" onClick={handleRemove} className="btn-ghost-danger min-h-10">{t("upload.remove")}</button>}
+          </div>
+
+          <div>
+            <div className="flex items-start gap-3">
+              <input
+                ref={consentRef}
+                id="upload-consent"
+                type="checkbox"
+                checked={consent}
+                disabled={uploading}
+                onChange={(event) => { setConsent(event.target.checked); if (event.target.checked) setConsentError(false); }}
+                aria-invalid={consentError}
+                aria-describedby={consentError ? "upload-consent-error" : undefined}
+                className="mt-0.5 h-5 w-5 shrink-0 rounded border-slate-400 accent-blue-700"
+              />
+              <label htmlFor="upload-consent" className="text-sm leading-relaxed text-slate-800">{t("upload.consent")}</label>
+            </div>
+            {consentError && <p id="upload-consent-error" className="field-error ms-8">{t("upload.consent.required")}</p>}
+          </div>
+
+          {uploading ? (
+            <div className="space-y-2">
               <div
                 role="progressbar"
                 aria-label={t("upload.progress")}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={progress}
-                className="h-2 w-full rounded bg-gray-200"
+                className="h-2 w-full overflow-hidden rounded-full bg-slate-200"
               >
-                <div className="h-2 rounded bg-primary" style={{ width: `${progress}%` }} />
+                <div className="h-2 rounded-full bg-blue-700 transition-[width]" style={{ width: `${progress}%` }} />
               </div>
-              <button type="button" onClick={handleCancel} className="btn-secondary mt-2">{t("upload.cancel")}</button>
+              <button type="button" onClick={handleCancel} className="btn-secondary">{t("upload.cancel")}</button>
             </div>
+          ) : (
+            <button type="button" onClick={handleUpload} disabled={analyzing} className="btn-primary w-full sm:w-auto">{t("upload.import")}</button>
           )}
-          {!uploading && <button type="button" onClick={handleUpload} disabled={analyzing} className="btn-primary">{t("upload.import")}</button>}
         </div>
       )}
 
-      {analyzing && <p role="status" aria-live="polite" className="text-sm text-slate-600">{t("upload.analyzing")}</p>}
+      {analyzing && <p role="status" className="text-sm text-slate-700">{t("upload.analyzing")}</p>}
+
       {analysis && (
-        <div className="space-y-2" aria-live="polite">
-          <h3 className="font-semibold">{t("upload.results")}</h3>
-          {analysis.fields.map((field, index) => (
-            <div key={`${field.field}-${index}`} className="rounded-xl border border-slate-200 p-3 text-sm">
-              <span className="font-medium">{field.field} :</span> {field.value ?? t("upload.notRead")}
-              {field.needs_review && <span className="ms-2 text-xs font-medium text-warning">{t("upload.review")}</span>}
-            </div>
-          ))}
-          {analysis.unread_fields.length > 0 && <p className="text-sm text-warning">{t("upload.unread")} {analysis.unread_fields.join(", ")}</p>}
-          <p className="text-xs text-gray-500">{analysis.disclaimer}</p>
+        <div className="space-y-3" aria-live="polite">
+          <h4 className="font-semibold text-slate-900">{t("upload.results")}</h4>
+          <dl className="divide-y divide-slate-200 rounded-xl border border-slate-200 text-sm">
+            {analysis.fields.map((field, index) => (
+              <div key={`${field.field}-${index}`} className="flex flex-wrap items-center justify-between gap-2 p-3">
+                <dt className="font-medium text-slate-700">{KNOWN_FIELDS.has(field.field) ? t(`upload.field.${field.field}`) : field.field}</dt>
+                <dd className="flex items-center gap-2 text-slate-900">
+                  <span dir="auto">{field.value ?? t("upload.notRead")}</span>
+                  {field.needs_review && <span className="badge badge-review">{t("upload.review")}</span>}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {analysis.unread_fields.length > 0 && (
+            <p className="text-sm text-amber-900">
+              {t("upload.unread")} {analysis.unread_fields.map((name) => (KNOWN_FIELDS.has(name) ? t(`upload.field.${name}`) : name)).join(", ")}
+            </p>
+          )}
+          <p className="text-sm text-slate-600">{t("upload.analysis.disclaimer")}</p>
         </div>
       )}
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+
+      {error && <p id="upload-error" role="alert" className="alert-error text-sm">{error}</p>}
     </section>
   );
 }

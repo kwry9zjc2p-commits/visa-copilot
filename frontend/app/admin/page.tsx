@@ -13,20 +13,21 @@ export default function Admin(){
   const {showToast}=useToast();
   useEffect(()=>{ load(); },[]);
   async function load(){
-    setLoading(true);
+    setLoading(true);setError("");
     try{
       const [u,a]=await Promise.all([
         authedFetch(`${API_URL}/api/admin/users`).then(r=>r.ok?r.json():Promise.reject()),
         authedFetch(`${API_URL}/api/admin/applications`).then(r=>r.ok?r.json():Promise.reject())
       ]);
       setUsers(u.items);setApps(a.items);
-    }catch{setError("Accès refusé");}
+    }catch{setError("Accès refusé ou service indisponible. Vérifiez vos droits puis réessayez.");}
     finally{setLoading(false);}
   }
   async function toggleAdmin(id:number){
     setBusyId(id);
     try{
-      await authedFetch(`${API_URL}/api/admin/users/${id}/toggle_admin`,{method:"POST"});
+      const res=await authedFetch(`${API_URL}/api/admin/users/${id}/toggle_admin`,{method:"POST"});
+      if(!res.ok) throw new Error("toggle_failed");
       showToast("Rôle mis à jour","success");
       await load();
     }catch{showToast("Action échouée","error");}
@@ -34,9 +35,9 @@ export default function Admin(){
   }
   return(<div className="space-y-6">
     <h1 className="text-2xl font-bold">Espace Admin</h1>
-    <a href="/admin/rules" className="underline text-blue-600">Gérer les règles et sources</a>
+    <a href="/admin/rules" className="link">Gérer les règles et sources</a>
     {loading && <Loader/>}
-    {error && <div className="bg-red-100 border-l-4 border-red-500 p-4">{error}</div>}
+    {error && <div role="alert" className="alert-error">{error}</div>}
     <div className="bg-white p-4 sm:p-6 rounded-lg shadow">
       <h2 className="font-semibold mb-3">Utilisateurs</h2>
       <div className="sm:hidden space-y-3">

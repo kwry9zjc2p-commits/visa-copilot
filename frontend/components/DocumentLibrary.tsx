@@ -1,0 +1,155 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { authedFetch } from "../lib/auth";
+import { API_URL } from "../lib/api";
+import { errorKeyForStatus } from "../lib/errors";
+import { useLocale } from "../context/LocaleContext";
+import { useToast } from "../context/ToastContext";
+import { Loader } from "./Loader";
+
+type StoredDocument = { id: string; filename: string; mime_type: string; size: number };
+
+const typeLabel: Record<string, string> = { "application/pdf": "PDF", "image/jpeg": "JPG", "image/png": "PNG" };
+
+/**
+ * Lists the current user's uploaded documents and lets them delete each one.
+ * Nothing is cached in web storage: the list is always fetched from the API.
+ */
+export function DocumentLibrary({ refreshKey = 0 }: { refreshKey?: number }) {
+  const { t, formatFileSize } = useLocale();
+  const { showToast } = useToast();
+  const [documents, setDocuments] = useState<StoredDocument[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(false);
+    try {
+      const response = await authedFetch(`${API_URL}/api/documents/`);
+      if (!response.ok) throw new Error("load_failed");
+      const payload = await response.json();
+      setDocuments(Array.isArray(payload) ? payload : []);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load, refreshKey]);
+
+  useEffect(() => {
+    if (confirmingId) confirmRef.current?.focus();
+  }, [confirmingId]);
+
+  function askDelete(id: string) {
+    setDeleteError("");
+    setConfirmingId(id);
+  }
+
+  function cancelDelete() {
+    const id = confirmingId;
+    setConfirmingId(null);
+    if (id) window.setTimeout(() => triggerRefs.current[id]?.focus(), 0);
+  }
+
+  async function confirmDelete(doc: StoredDocument) {
+    if (deletingId) return;
+    setDeletingId(doc.id);
+    setDeleteError("");
+    try {
+      const response = await authedFetch(`${API_URL}/api/documents/${encodeURIComponent(doc.id)}`, { method: "DELETE" });
+      // 404 means it is already gone: treat as deleted so the list stays truthful.
+      if (!response.ok && response.status !== 404) {
+        setDeleteError(response.status >= 500 || response.status === 0 ? t("library.deleteError") : t(errorKeyForStatus(response.status)));
+        return;
+      }
+      setDocuments((current) => current.filter((item) => item.id !== doc.id));
+      setConfirmingId(null);
+      showToast(t("library.deleted"), "success");
+      headingRef.current?.focus();
+    } catch {
+      setDeleteError(t("library.deleteError"));
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <section className="card space-y-4" aria-labelledby="library-title" aria-busy={loading}>
+      <h3 id="library-title" ref={headingRef} tabIndex={-1} className="text-lg font-bold tracking-tight text-slate-900 focus:outline-none">{t("library.title")}</h3>
+
+      {loading && <Loader label={t("library.loading")} />}
+
+      {!loading && loadError && (
+        <div role="alert" className="alert-error flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+          <span>{t("library.error")}</span>
+          <button type="button" onClick={() => void load()} className="btn-secondary min-h-10 py-2 text-sm">{t("common.retry")}</button>
+        </div>
+      )}
+
+      {!loading && !loadError && documents.length === 0 && (
+        <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">{t("library.empty")}</p>
+      )}
+
+      {!loading && !loadError && documents.length > 0 && (
+        <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200">
+          {documents.map((doc) => {
+            const confirming = confirmingId === doc.id;
+            const deleting = deletingId === doc.id;
+            return (
+              <li key={doc.id} className="p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs font-bold text-slate-700" aria-hidden="true">
+                      {typeLabel[doc.mime_type] ?? "DOC"}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="break-all font-semibold text-slate-900" dir="auto">{doc.filename}</p>
+                      <p className="text-sm text-slate-600">{typeLabel[doc.mime_type] ?? doc.mime_type} · {formatFileSize(doc.size)}</p>
+                    </div>
+                  </div>
+                  {!confirming && (
+                    <button
+                      ref={(node) => { triggerRefs.current[doc.id] = node; }}
+                      type="button"
+                      onClick={() => askDelete(doc.id)}
+                      aria-label={t("library.delete.aria", { name: doc.filename })}
+                      className="btn-ghost-danger"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4" aria-hidden="true">
+                        <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                      {t("library.delete")}
+                    </button>
+                  )}
+                </div>
+
+                {confirming && (
+                  <div role="group" aria-labelledby={`confirm-${doc.id}`} className="mt-3 space-y-3 rounded-xl border border-red-200 bg-red-50 p-4">
+                    <p id={`confirm-${doc.id}`} className="text-sm font-medium text-red-950">{t("library.confirm.question", { name: doc.filename })}</p>
+                    {deleteError && <p role="alert" className="text-sm font-medium text-red-800">{deleteError}</p>}
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <button ref={confirmRef} type="button" onClick={() => void confirmDelete(doc)} disabled={deleting} aria-busy={deleting} className="btn-danger">
+                        {deleting ? t("library.deleting") : t("library.confirm.yes")}
+                      </button>
+                      <button type="button" onClick={cancelDelete} disabled={deleting} className="btn-secondary min-h-11 py-2.5">{t("library.confirm.no")}</button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
