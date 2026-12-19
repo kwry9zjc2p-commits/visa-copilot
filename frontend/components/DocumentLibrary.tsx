@@ -124,22 +124,27 @@ export function DocumentLibrary({ refreshKey = 0 }: { refreshKey?: number }) {
         <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">{t("library.empty")}</p>
       )}
 
-      {!loading && !loadError && documents.length > 0 && <p className="text-sm text-slate-600">{t("library.note")}</p>}
+      {!loading && !loadError && documents.length > 0 && visibleDocuments.length === 0 && (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center">
+          <p className="font-semibold text-slate-800">{t("library.noResults")}</p>
+          <button type="button" onClick={() => { setSearch(""); setTypeFilter("all"); }} className="mt-2 text-sm font-semibold text-emerald-800 underline underline-offset-4">{t("library.reset")}</button>
+        </div>
+      )}
 
-      {!loading && !loadError && documents.length > 0 && (
-        <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200">
-          {documents.map((doc) => {
+      {!loading && !loadError && visibleDocuments.length > 0 && (
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {visibleDocuments.map((doc) => {
             const confirming = confirmingId === doc.id;
             const deleting = deletingId === doc.id;
             return (
-              <li key={doc.id} className="p-4">
+              <li key={doc.id} className="rounded-2xl border border-slate-200 bg-white p-4 transition hover:border-slate-300 hover:shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs font-bold text-slate-700" aria-hidden="true">
+                    <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-xs font-bold ${doc.mime_type === "application/pdf" ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-800"}`} aria-hidden="true">
                       {typeLabel[doc.mime_type] ?? "DOC"}
                     </span>
                     <div className="min-w-0">
-                      <p className="break-all font-semibold text-slate-900" dir="auto">{doc.filename}</p>
+                      <p className="line-clamp-2 break-all font-semibold text-slate-900" dir="auto">{doc.filename}</p>
                       <p className="text-sm text-slate-600">{typeLabel[doc.mime_type] ?? doc.mime_type} · {formatFileSize(doc.size)}</p>
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
                         {doc.uploaded_at && <span>{t("documents.uploaded", { date: formatDateTime(doc.uploaded_at) })}</span>}
