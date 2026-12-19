@@ -307,6 +307,7 @@ const fr = {
   "activity.ref": "Réf. {type} {id}",
 
   "documents.title": "Documents de référence",
+  "documents.eyebrow": "Espace documentaire",
   "documents.intro": "Ajoutez par exemple une grille tarifaire, que vos automatisations pourront consulter lorsque vous le choisissez dans leurs règles.",
 
   "upload.title": "Ajouter un document",
@@ -746,6 +747,7 @@ const en: Dictionary = {
   "activity.ref": "Ref. {type} {id}",
 
   "documents.title": "Reference documents",
+  "documents.eyebrow": "Document workspace",
   "documents.intro": "Add, for example, a price list that your automations can consult when you select it in their rules.",
 
   "upload.title": "Add a document",
@@ -1181,6 +1183,7 @@ const ar: Dictionary = {
   "activity.ref": "مرجع {type} {id}",
 
   "documents.title": "المستندات المرجعية",
+  "documents.eyebrow": "مساحة المستندات",
   "documents.intro": "أضف مثلًا قائمة أسعار يمكن لعمليات الأتمتة الرجوع إليها عندما تختارها في قواعدها.",
 
   "upload.title": "إضافة مستند",
