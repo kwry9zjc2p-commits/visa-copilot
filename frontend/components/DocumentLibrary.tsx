@@ -89,7 +89,27 @@ export function DocumentLibrary({ refreshKey = 0 }: { refreshKey?: number }) {
 
   return (
     <section className="card space-y-4" aria-labelledby="library-title" aria-busy={loading}>
-      <h3 id="library-title" ref={headingRef} tabIndex={-1} className="text-lg font-bold tracking-tight text-slate-900 focus:outline-none">{t("library.title")}</h3>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <div className="flex items-center gap-2">
+            <h3 id="library-title" ref={headingRef} tabIndex={-1} className="text-lg font-bold tracking-tight text-slate-900 focus:outline-none">{t("library.title")}</h3>
+            {!loading && !loadError && <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{documents.length}</span>}
+          </div>
+          <p className="mt-1 text-sm text-slate-600">{t("library.subtitle")}</p>
+        </div>
+        {!loading && !loadError && documents.length > 0 && (
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+            <label className="sr-only" htmlFor="document-search">{t("library.search")}</label>
+            <input id="document-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("library.search")} className="input min-w-0 sm:w-56" />
+            <label className="sr-only" htmlFor="document-type">{t("library.filter")}</label>
+            <select id="document-type" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as "all" | "pdf" | "image")} className="input min-w-0 sm:w-36">
+              <option value="all">{t("library.filter.all")}</option>
+              <option value="pdf">{t("library.filter.pdf")}</option>
+              <option value="image">{t("library.filter.image")}</option>
+            </select>
+          </div>
+        )}
+      </div>
 
       {loading && <Loader label={t("library.loading")} />}
 
