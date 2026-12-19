@@ -124,6 +124,8 @@ export function DocumentLibrary({ refreshKey = 0 }: { refreshKey?: number }) {
         <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">{t("library.empty")}</p>
       )}
 
+      {!loading && !loadError && documents.length > 0 && <p className="text-sm text-slate-600">{t("library.note")}</p>}
+
       {!loading && !loadError && documents.length > 0 && visibleDocuments.length === 0 && (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center">
           <p className="font-semibold text-slate-800">{t("library.noResults")}</p>
