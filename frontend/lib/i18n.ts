@@ -311,6 +311,7 @@ const fr = {
 
   "upload.title": "Ajouter un document",
   "upload.choose": "Choisir un document à importer",
+  "upload.camera": "Prendre une photo",
   "upload.storage.warning": "Les fichiers sont envoyés au serveur et peuvent y être stockés. N’utilisez que des documents fictifs ou non sensibles tant que le stockage sécurisé, la durée de conservation et la suppression n’ont pas été vérifiés.",
   "upload.consent": "J’accepte que ce document, qui peut contenir des données confidentielles, soit envoyé et stocké sur le serveur de Copilote PME. Je peux le supprimer à tout moment depuis « Documents ».",
   "upload.consent.required": "Cochez la case de consentement avant d’importer le document.",
@@ -738,6 +739,7 @@ const en: Dictionary = {
 
   "upload.title": "Add a document",
   "upload.choose": "Choose a document to upload",
+  "upload.camera": "Take a photo",
   "upload.storage.warning": "Files are sent to the server and may be stored there. Only use fictitious or non-sensitive documents until secure storage, retention and deletion have been verified.",
   "upload.consent": "I agree that this document, which may contain confidential data, will be sent to and stored on the Copilote PME server. I can delete it at any time from “Documents”.",
   "upload.consent.required": "Tick the consent box before uploading the document.",
@@ -1161,6 +1163,7 @@ const ar: Dictionary = {
 
   "upload.title": "إضافة مستند",
   "upload.choose": "اختيار مستند للرفع",
+  "upload.camera": "التقاط صورة",
   "upload.storage.warning": "تُرسل الملفات إلى الخادم وقد تُخزَّن عليه. لا تستعمل إلا مستندات وهمية أو غير حساسة إلى أن يتم التحقق من أمان التخزين ومدة الاحتفاظ والحذف.",
   "upload.consent": "أوافق على إرسال هذا المستند، الذي قد يحتوي على بيانات سرّية، وتخزينه على خادم Copilote PME. يمكنني حذفه في أي وقت من «المستندات».",
   "upload.consent.required": "ضع علامة في خانة الموافقة قبل رفع المستند.",
