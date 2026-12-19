@@ -234,7 +234,9 @@ export function FileUpload({ onUploaded, onAnalyzed }: { onUploaded?: (docId: st
 
       {file && (
         <div className="space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 sm:p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">\n            {previewUrl && <img src={previewUrl} alt={t("upload.preview")} className="h-32 w-full rounded-xl border border-slate-200 bg-white object-contain sm:w-28" />}\n            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            {previewUrl && <img src={previewUrl} alt={t("upload.preview")} className="h-32 w-full rounded-xl border border-slate-200 bg-white object-contain sm:w-28" />}
+            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <p className="min-w-0 text-slate-800">
               <span className="text-slate-600">{t("upload.selected")}</span>{" "}
               <span className="break-all font-semibold" dir="auto">{file.name}</span>{" "}
