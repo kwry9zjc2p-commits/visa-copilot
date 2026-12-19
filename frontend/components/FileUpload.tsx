@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/auth";
 import { API_URL } from "../lib/api";
 import { errorKeyForStatus } from "../lib/errors";
@@ -32,6 +32,7 @@ export function analysisErrorKey(status: number): MessageKey {
 
 export function FileUpload({ onUploaded, onAnalyzed }: { onUploaded?: (docId: string) => void; onAnalyzed?: (docId: string) => void }) {
   const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -46,6 +47,13 @@ export function FileUpload({ onUploaded, onAnalyzed }: { onUploaded?: (docId: st
   const consentRef = useRef<HTMLInputElement>(null);
   const { showToast } = useToast();
   const { t, formatFileSize } = useLocale();
+
+  useEffect(() => {
+    if (!file || !file.type.startsWith("image/")) { setPreviewUrl(null); return; }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
 
   function resetInput() {
     if (inputRef.current) inputRef.current.value = "";
@@ -175,7 +183,7 @@ export function FileUpload({ onUploaded, onAnalyzed }: { onUploaded?: (docId: st
 
   return (
     <section className="card space-y-5" aria-labelledby="upload-title">
-      <h3 id="upload-title" className="text-lg font-bold tracking-tight text-slate-900">{t("upload.title")}</h3>
+      <div><h3 id="upload-title" className="text-lg font-bold tracking-tight text-slate-900">{t("upload.title")}</h3><p className="mt-1 text-sm text-slate-600">{t("upload.subtitle")}</p></div>
 
       <div className="alert-warning flex gap-3 text-sm leading-relaxed" role="note">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" aria-hidden="true">
@@ -188,9 +196,9 @@ export function FileUpload({ onUploaded, onAnalyzed }: { onUploaded?: (docId: st
         onDragOver={(event) => { event.preventDefault(); if (!busy) setDragOver(true); }}
         onDragLeave={() => setDragOver(false)}
         onDrop={handleDrop}
-        className={`rounded-xl border-2 border-dashed p-6 text-center transition-colors ${dragOver ? "border-blue-600 bg-blue-50" : "border-slate-300 bg-slate-50"}`}
+        className={`rounded-2xl border-2 border-dashed p-6 text-center transition-colors sm:p-8 ${dragOver ? "border-emerald-600 bg-emerald-50" : "border-slate-300 bg-slate-50 hover:border-slate-400"}`}
       >
-        <p className="text-sm text-slate-700">{t("upload.drop")}</p>
+        <p className="font-semibold text-slate-900">{t("upload.drop")}</p><p className="mt-1 text-xs text-slate-500">{t("upload.drop.hint")}</p>
         <input
           ref={cameraRef}
           id="document-camera"
@@ -218,21 +226,22 @@ export function FileUpload({ onUploaded, onAnalyzed }: { onUploaded?: (docId: st
         <label htmlFor="document-file" className="btn-secondary mt-3 cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-blue-600 peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-60">
           {t("upload.choose")}
         </label>
-        <button type="button" disabled={busy} onClick={() => cameraRef.current?.click()} className="btn-secondary mt-3 sm:ms-2">
+        <button type="button" disabled={busy} onClick={() => cameraRef.current?.click()} className="btn-primary mt-3 sm:ms-2">
           {t("upload.camera")}
         </button>
         <p id="file-help" className="mt-3 text-sm text-slate-600">{t("upload.formats")}</p>
       </div>
 
       {file && (
-        <div className="space-y-4 rounded-xl border border-slate-200 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <div className="space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 sm:p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">\n            {previewUrl && <img src={previewUrl} alt={t("upload.preview")} className="h-32 w-full rounded-xl border border-slate-200 bg-white object-contain sm:w-28" />}\n            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <p className="min-w-0 text-slate-800">
               <span className="text-slate-600">{t("upload.selected")}</span>{" "}
               <span className="break-all font-semibold" dir="auto">{file.name}</span>{" "}
               <span className="whitespace-nowrap text-slate-600">({formatFileSize(file.size)})</span>
             </p>
             {!uploading && <button type="button" onClick={handleRemove} className="btn-ghost-danger min-h-10">{t("upload.remove")}</button>}
+            </div></div>
           </div>
 
           <div>
