@@ -42,12 +42,14 @@ export function FileUpload({ onUploaded, onAnalyzed }: { onUploaded?: (docId: st
   const [analyzing, setAnalyzing] = useState(false);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
   const consentRef = useRef<HTMLInputElement>(null);
   const { showToast } = useToast();
   const { t, formatFileSize } = useLocale();
 
   function resetInput() {
     if (inputRef.current) inputRef.current.value = "";
+    if (cameraRef.current) cameraRef.current.value = "";
   }
 
   function validate(candidate: File) {
@@ -190,6 +192,18 @@ export function FileUpload({ onUploaded, onAnalyzed }: { onUploaded?: (docId: st
       >
         <p className="text-sm text-slate-700">{t("upload.drop")}</p>
         <input
+          ref={cameraRef}
+          id="document-camera"
+          type="file"
+          accept="image/*"
+          capture="environment"
+          disabled={busy}
+          aria-describedby={fileDescribedBy}
+          aria-label={t("upload.camera")}
+          onChange={(event) => select(event.target.files?.[0])}
+          className="sr-only"
+        />
+        <input
           ref={inputRef}
           id="document-file"
           type="file"
@@ -204,6 +218,9 @@ export function FileUpload({ onUploaded, onAnalyzed }: { onUploaded?: (docId: st
         <label htmlFor="document-file" className="btn-secondary mt-3 cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-blue-600 peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-60">
           {t("upload.choose")}
         </label>
+        <button type="button" disabled={busy} onClick={() => cameraRef.current?.click()} className="btn-secondary mt-3 sm:ms-2">
+          {t("upload.camera")}
+        </button>
         <p id="file-help" className="mt-3 text-sm text-slate-600">{t("upload.formats")}</p>
       </div>
 
