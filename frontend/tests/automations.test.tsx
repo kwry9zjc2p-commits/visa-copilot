@@ -16,6 +16,7 @@ jest.mock("../lib/auth", () => ({ authedFetch: jest.fn() }));
 const { authedFetch } = require("../lib/auth");
 
 import DashboardPage from "../app/page";
+import AutomationListPage from "../app/automations/page";
 import NewAutomationPage from "../app/automations/new/page";
 import AutomationPage from "../app/automations/[id]/page";
 import ApprovalsPage from "../app/approvals/page";
@@ -107,7 +108,7 @@ describe("Dashboard", () => {
     expect(JSON.parse(calls("POST", "/api/profile/sector")[0][1].body)).toEqual({ business_sector: "exporter" });
   });
 
-  it("shows the empty state with the three-template offer and guardrails", async () => {
+  it("shows the empty overview, a clear create action and collapsed guardrails", async () => {
     setRoutes([
       { path: "/api/profile", body: PROFILE },
       { path: "/api/catalog", body: CATALOG },
@@ -115,22 +116,44 @@ describe("Dashboard", () => {
       { path: "/api/actions", body: [] },
     ]);
     renderWithProviders(<DashboardPage />);
-    expect(await screen.findByText("Aucune automatisation pour l’instant")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: `Commencer : ${QUOTE.title}` })).toHaveAttribute("href", "/automations/new?template=quote_reply");
-    expect(screen.getByText("Garde-fous")).toBeInTheDocument();
-    expect(screen.getByText("Aucune automatisation active.")).toBeInTheDocument();
+    expect(await screen.findByText("Aucune automatisation pour l’instant.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Créer ma première automatisation" })).toHaveAttribute("href", "/automations/new");
+    expect(screen.getByText("Garde-fous").closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByRole("link", { name: "Créer un dossier" })).toHaveAttribute("href", "/dossiers/new");
+    expect(screen.queryByRole("link", { name: `Commencer : ${QUOTE.title}` })).not.toBeInTheDocument();
+  });
+
+  it("filters workflows locally and supports keyboard navigation between tabs", async () => {
+    setRoutes([
+      { path: "/api/automations", body: [
+        { ...detail(), id: 7, name: "Devis actif", status: "active", trigger: { mode: "on_demand" } },
+        { ...detail(), id: 8, name: "Commande à tester", status: "configured" },
+        { ...detail(), id: 9, name: "Archive en pause", status: "paused" },
+      ] },
+    ]);
+    renderWithProviders(<AutomationListPage />);
+    const allTab = await screen.findByRole("tab", { name: /Toutes/ });
+    expect(allTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Devis actif")).toBeInTheDocument();
+    expect(screen.getByText("Commande à tester")).toBeInTheDocument();
+    const activeTab = screen.getByRole("tab", { name: /Actives/ });
+    fireEvent.click(activeTab);
+    expect(activeTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Devis actif")).toBeInTheDocument();
+    expect(screen.queryByText("Commande à tester")).not.toBeInTheDocument();
+    fireEvent.keyDown(activeTab, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: /En pause/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Archive en pause")).toBeInTheDocument();
+    expect(calls("GET", "/api/automations")).toHaveLength(1);
   });
 
   it("pauses every active automation after an explicit confirmation", async () => {
     setRoutes([
-      { path: "/api/profile", body: PROFILE },
-      { path: "/api/catalog", body: CATALOG },
       { path: "/api/automations", body: [{ ...detail(), status: "active", trigger: { mode: "on_demand" }, pending_actions: 2 }] },
-      { path: "/api/actions", body: [{}, {}] },
       { method: "POST", path: "/api/automations/pause-all", body: { paused: 1 } },
     ]);
-    renderWithProviders(<DashboardPage />);
-    expect(await screen.findByText("Actions en attente de votre validation : 2")).toBeInTheDocument();
+    renderWithProviders(<AutomationListPage />);
+    expect(await screen.findByText("Devis export")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Tout suspendre" }));
     expect(calls("POST", "/api/automations/pause-all")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Oui, tout suspendre" }));

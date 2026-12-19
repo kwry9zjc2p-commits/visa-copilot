@@ -56,7 +56,7 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
   );
 }
 
-export function Icon({ name, className = "h-4 w-4" }: { name: "plus" | "arrow" | "check" | "shield" | "pause" | "play" | "alert" | "info" | "lock" | "trash" | "copy"; className?: string }) {
+export function Icon({ name, className = "h-4 w-4" }: { name: "plus" | "arrow" | "check" | "shield" | "pause" | "play" | "alert" | "info" | "lock" | "trash" | "copy" | "home" | "workflow" | "folder" | "document" | "clock" | "more"; className?: string }) {
   const paths: Record<string, ReactNode> = {
     plus: <path d="M12 5v14M5 12h14" strokeLinecap="round" />,
     arrow: <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />,
@@ -69,6 +69,12 @@ export function Icon({ name, className = "h-4 w-4" }: { name: "plus" | "arrow" |
     lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" strokeLinecap="round" /></>,
     trash: <path d="M5 7h14M10 11v6M14 11v6M6.5 7l1 12h9l1-12M9.5 7V4.5h5V7" strokeLinecap="round" strokeLinejoin="round" />,
     copy: <><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5" /></>,
+    home: <><path d="m3.5 10 8.5-7 8.5 7" strokeLinecap="round" strokeLinejoin="round" /><path d="M5.5 9v11h13V9M9.5 20v-6h5v6" strokeLinecap="round" strokeLinejoin="round" /></>,
+    workflow: <><rect x="3.5" y="4" width="6" height="5" rx="1.5" /><rect x="14.5" y="15" width="6" height="5" rx="1.5" /><path d="M9.5 6.5h3a2 2 0 0 1 2 2v6.5M14.5 17.5h-3a2 2 0 0 1-2-2V9" strokeLinecap="round" strokeLinejoin="round" /></>,
+    folder: <path d="M3.5 7.5a2 2 0 0 1 2-2h5l2 2h5.5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2v-10Z" strokeLinejoin="round" />,
+    document: <><path d="M7 3.5h7l4.5 4.5v12a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 20V5A1.5 1.5 0 0 1 7 3.5Z" strokeLinejoin="round" /><path d="M14 3.5V8h4.5M8.5 13h7M8.5 16.5h7" strokeLinecap="round" /></>,
+    clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" strokeLinecap="round" strokeLinejoin="round" /></>,
+    more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
   };
   const flip = name === "arrow" ? " rtl:-scale-x-100" : "";
   return (
