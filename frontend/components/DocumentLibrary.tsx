@@ -26,6 +26,9 @@ export function DocumentLibrary({ refreshKey = 0 }: { refreshKey?: number }) {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState<"all" | "pdf" | "image">("all");
+  const visibleDocuments = documents.filter((doc) => doc.filename.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()) && (typeFilter === "all" || (typeFilter === "pdf" ? doc.mime_type === "application/pdf" : doc.mime_type.startsWith("image/"))));
   const headingRef = useRef<HTMLHeadingElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
