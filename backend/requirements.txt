@@ -6,7 +6,7 @@ python-multipart==0.0.34
 openai==1.51.0
 python-dotenv==1.2.4
 sqlalchemy==2.0.35
-passlib[bcrypt]==1.7.4
+passlib[argon2,bcrypt]==1.7.4
 bcrypt==4.0.1
 PyJWT==2.15.1
 cryptography==51.0.1

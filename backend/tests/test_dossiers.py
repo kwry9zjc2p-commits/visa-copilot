@@ -40,7 +40,7 @@ def setup_db():
 
 def make_client(email="owner@example.com"):
     client = TestClient(app, headers={"Origin": "http://localhost:3000"})
-    res = client.post("/api/auth/register", json={"email": email, "password": "Pass1234", "business_sector": "exporter"})
+    res = client.post("/api/auth/register", json={"email": email, "password": "correct horse battery staple", "business_sector": "exporter"})
     assert res.status_code == 200
     return client
 

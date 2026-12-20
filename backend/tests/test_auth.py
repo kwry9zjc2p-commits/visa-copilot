@@ -19,23 +19,23 @@ def client():
     return TestClient(app, headers={"Origin": "http://localhost:3000"})
 
 def test_register(client):
-    res=client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    res=client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     assert res.status_code==200
     assert "vc_token" in res.cookies
 
 def test_register_duplicate(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
-    res=client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
+    res=client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     assert res.status_code==400
 
 def test_login_success(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
-    res=client.post("/api/auth/login",data={"username":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
+    res=client.post("/api/auth/login",data={"username":"a@b.com","password":"correct horse battery staple"})
     assert res.status_code==200
     assert "vc_token" in res.cookies
 
 def test_login_wrong_password(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     res=client.post("/api/auth/login",data={"username":"a@b.com","password":"wrong"})
     assert res.status_code==401
 
@@ -44,18 +44,18 @@ def test_protected_route_without_token(client):
     assert res.status_code==401
 
 def test_protected_route_with_token(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     res=client.get("/api/automations/")
     assert res.status_code==200
 
 def test_logout_revokes(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     client.post("/api/auth/logout")
     res=client.get("/api/automations/")
     assert res.status_code==401
 
 def test_refresh_rotates(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     old_refresh=client.cookies.get("vc_refresh")
     res=client.post("/api/auth/refresh")
     assert res.status_code==200
@@ -63,7 +63,7 @@ def test_refresh_rotates(client):
     assert new_refresh!=old_refresh
 
 def test_admin_route_forbidden(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     res=client.get("/api/admin/users")
     assert res.status_code==403
 

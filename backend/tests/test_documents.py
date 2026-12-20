@@ -36,7 +36,7 @@ def test_upload_unauthenticated(client):
     assert res.status_code==401
 
 def upload_valid_pdf(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     pdf_content=b"%PDF-1.4\n"+b"0"*100
     res=client.post("/api/documents/upload",files={"file":("test.pdf",BytesIO(pdf_content),"application/pdf")})
     assert res.status_code==200
@@ -88,12 +88,12 @@ def test_upload_size_is_bounded_before_full_read():
     assert upload.total_read==MAX_SIZE+1
 
 def test_upload_invalid_extension(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     res=client.post("/api/documents/upload",files={"file":("test.exe",BytesIO(b"fake"),"application/octet-stream")})
     assert res.status_code==400
 
 def test_upload_too_large(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     big=b"0"*(11*1024*1024)
     res=client.post("/api/documents/upload",files={"file":("big.pdf",BytesIO(big),"application/pdf")})
     assert res.status_code==413

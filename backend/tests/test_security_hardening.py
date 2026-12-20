@@ -28,7 +28,7 @@ from app.main import app, validate_security_configuration
 from app.models import RateLimitBucket, User
 from app.routes import documents as documents_module
 
-PASSWORD = "Pass1234"
+PASSWORD = "correct horse battery staple"
 PDF = b"%PDF-1.4\n" + b"0" * 100
 SAMPLE = "Société Exemple Import demande un devis pour 500 kg de dattes, CIF Marseille, avant le 15/03/2027. Contact : achats@example.com"
 FRONT = "http://localhost:3000"
@@ -131,12 +131,23 @@ def test_login_per_ip_limit_covers_many_accounts(monkeypatch):
     assert codes[-1] == 429
 
 
-def test_unknown_account_still_costs_a_password_hash(monkeypatch):
-    calls = []
-    original = auth_module.pwd_context.verify
-    monkeypatch.setattr(auth_module.pwd_context, "verify", lambda *a, **k: calls.append(1) or original(*a, **k))
-    assert login(TestClient(app, headers={"Origin": "http://localhost:3000"}), email="nobody@example.com").status_code == 401
-    assert calls == [1]
+def test_known_and_unknown_accounts_run_one_comparison_per_supported_scheme(monkeypatch):
+    client = registered()
+    client.cookies.clear()
+    original = auth_module._safe_verify
+
+    def measured_schemes(email):
+        calls = []
+        def observe(password, encoded_hash):
+            calls.append(auth_module.pwd_context.identify(encoded_hash))
+            return original(password, encoded_hash)
+        with monkeypatch.context() as patch:
+            patch.setattr(auth_module, "_safe_verify", observe)
+            assert login(client, email=email, password="Wrong123x").status_code == 401
+        return sorted(calls)
+
+    assert measured_schemes("alice@example.com") == ["argon2", "bcrypt"]
+    assert measured_schemes("nobody@example.com") == ["argon2", "bcrypt"]
 
 
 def test_login_timing_does_not_reveal_registered_emails():
@@ -151,6 +162,101 @@ def test_login_timing_does_not_reveal_registered_emails():
     known = min(duration("alice@example.com") for _ in range(2))
     unknown = min(duration("nobody@example.com") for _ in range(2))
     assert unknown > known * 0.5  # before the fix: ~3 ms vs ~250 ms
+
+
+def test_new_registration_accepts_unicode_phrase_and_stores_argon2id():
+    client = TestClient(app, headers={"Origin": FRONT})
+    password = "كلمة مرور طويلة وبسيطة"
+    response = client.post("/api/auth/register", json={"email": "unicode@example.com", "password": password})
+    assert response.status_code == 200, response.text
+    assert user_row("unicode@example.com").hashed_password.startswith("$argon2id$")
+
+
+def test_registration_uses_15_to_128_unicode_code_points():
+    client = TestClient(app, headers={"Origin": FRONT})
+    short = client.post("/api/auth/register", json={"email": "short@example.com", "password": "a" * 14})
+    assert short.status_code == 400
+    unicode_password = "é" * 15
+    accepted = client.post("/api/auth/register", json={"email": "unicode15@example.com", "password": unicode_password})
+    assert accepted.status_code == 200, accepted.text
+    max_password = "😀" * 128
+    accepted_max = client.post("/api/auth/register", json={"email": "unicode128@example.com", "password": max_password})
+    assert accepted_max.status_code == 200, accepted_max.text
+    too_long = client.post("/api/auth/register", json={"email": "long@example.com", "password": "a" * 129})
+    assert too_long.status_code == 400
+
+
+def test_registration_rejects_invalid_unicode_code_points():
+    from fastapi import HTTPException
+    from app.routes.auth import validate_password
+
+    with pytest.raises(HTTPException) as error:
+        validate_password("a" * 14 + "\ud800")
+    assert error.value.status_code == 400
+
+
+def test_successful_legacy_bcrypt_login_migrates_hash_to_argon2id():
+    client = registered()
+    db = SessionLocal()
+    user = db.query(User).filter(User.email == "alice@example.com").first()
+    legacy_password = "Pass1234"  # Existing accounts keep authenticating without the new registration policy.
+    user.hashed_password = auth_module.pwd_context.hash(legacy_password, scheme="bcrypt")
+    db.commit()
+    db.close()
+    client.cookies.clear()
+
+    response = login(client, password=legacy_password)
+    assert response.status_code == 200, response.text
+    migrated = user_row().hashed_password
+    assert migrated.startswith("$argon2id$")
+    assert auth_module.pwd_context.verify(legacy_password, migrated)
+
+
+def test_legacy_bcrypt_hash_migration_is_persisted_before_mfa_challenge():
+    client = registered()
+    enable_mfa(client)
+    client.post("/api/auth/logout")
+    db = SessionLocal()
+    user = db.query(User).filter(User.email == "alice@example.com").first()
+    user.hashed_password = auth_module.pwd_context.hash("Pass1234", scheme="bcrypt")
+    db.commit()
+    db.close()
+    client.cookies.clear()
+
+    response = login(client, password="Pass1234")
+    assert response.status_code == 200
+    assert response.json().get("mfa_required") is True
+    assert user_row().hashed_password.startswith("$argon2id$")
+
+
+def test_legacy_bcrypt_rejects_passwords_at_or_over_72_bytes_instead_of_truncating():
+    client = registered()
+    db = SessionLocal()
+    user = db.query(User).filter(User.email == "alice@example.com").first()
+    user.hashed_password = auth_module.pwd_context.hash("x" * 72 + "A", scheme="bcrypt")
+    db.commit()
+    db.close()
+    client.cookies.clear()
+
+    # Both the 72-byte prefix and a longer input would otherwise authenticate as the same bcrypt value.
+    assert login(client, password="x" * 72).status_code == 401
+    assert login(client, password="x" * 72 + "B").status_code == 401
+    assert login(client, password="é" * 36).status_code == 401  # 36 code points, exactly 72 UTF-8 bytes.
+
+
+def test_legacy_bcrypt_migration_uses_utf8_byte_length_below_the_boundary():
+    client = registered()
+    db = SessionLocal()
+    user = db.query(User).filter(User.email == "alice@example.com").first()
+    password_71_bytes = "é" * 35 + "a"
+    assert len(password_71_bytes) < 72 and len(password_71_bytes.encode("utf-8")) == 71
+    user.hashed_password = auth_module.pwd_context.hash(password_71_bytes, scheme="bcrypt")
+    db.commit()
+    db.close()
+    client.cookies.clear()
+
+    assert login(client, password=password_71_bytes).status_code == 200
+    assert user_row().hashed_password.startswith("$argon2id$")
 
 
 def test_register_is_limited_per_ip(monkeypatch):

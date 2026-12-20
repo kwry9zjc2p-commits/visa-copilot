@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 import os
-import re
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -10,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from ..auth import (
     MFA_CHALLENGE_MINUTES,
+    PASSWORD_MAX_LENGTH,
+    PASSWORD_MIN_LENGTH,
     REFRESH_SECRET,
     SECRET_KEY,
     access_minutes,
@@ -80,10 +81,14 @@ def issue_session(response: Response, user: User):
 
 
 def validate_password(p: str):
-    if len(p) < 8: raise HTTPException(400, "Password too short (min 8)")
-    if not re.search(r"[A-Z]", p): raise HTTPException(400, "Password must contain uppercase")
-    if not re.search(r"[a-z]", p): raise HTTPException(400, "Password must contain lowercase")
-    if not re.search(r"[0-9]", p): raise HTTPException(400, "Password must contain digit")
+    if len(p) < PASSWORD_MIN_LENGTH:
+        raise HTTPException(400, f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
+    if len(p) > PASSWORD_MAX_LENGTH:
+        raise HTTPException(400, f"Password must be at most {PASSWORD_MAX_LENGTH} characters")
+    try:
+        p.encode("utf-8")
+    except UnicodeEncodeError:
+        raise HTTPException(400, "Password contains invalid Unicode")
 
 
 def _now() -> datetime:
@@ -117,8 +122,11 @@ def login(request: Request, response: Response, form: OAuth2PasswordRequestForm 
     if not rate_limit.consume(db, account_limit, email) or not rate_limit.consume(db, ip_limit, ip):
         raise HTTPException(429, rate_limit.TOO_MANY)
     u = find_user_by_email(db, email)
+    previous_hash = u.hashed_password if u is not None else None
     if not verify_password_or_dummy(form.password, u):
         raise HTTPException(401, "Invalid credentials")
+    if u.hashed_password != previous_hash:
+        db.commit()
     rate_limit.reset(db, account_limit, email)
     if u.mfa_enabled:
         # Password verified: hand out a short-lived, single-use challenge instead of a session.

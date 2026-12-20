@@ -22,7 +22,7 @@ from app.routes.automations import masked_excerpt
 from app.security import csrf_violation, decrypt_secret, encrypt_secret, verify_totp
 
 SAMPLE = "Société Exemple Import demande un devis pour 500 kg de dattes, CIF Marseille, avant le 15/03/2027. Contact : achats@example.com"
-PASSWORD = "Pass1234"
+PASSWORD = "correct horse battery staple"
 
 
 @pytest.fixture(autouse=True)
