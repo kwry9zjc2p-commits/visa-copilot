@@ -1,50 +1,58 @@
-# Backend security audit — 2026-12-19
+# Vérification sécurité backend — 2026-12-19
 
-## Scope and verification status
+## Portée et statut
 
-Repository: `kwry9zjc2p-commits/visa-copilot`
-Base: `main` at `97221ef335d1c29937b6a551e9096992628cac97`
-Audited paths: authentication/JWT, refresh and revocation, MFA, CSRF/CORS, rate limiting, uploads/storage, dossier/document/automation routes, retention, engine, SQLAlchemy models, startup migrations, and existing backend tests.
+Dépôt : `kwry9zjc2p-commits/visa-copilot`
 
-**This is an evidence-based preliminary audit, not a production sign-off.** Source was inspected through GitHub's repository API. The environment available for this run does not provide a local checkout or Python execution environment connected to this private repository, so pytest, runtime tests, PostgreSQL tests, and race-condition reproductions have NOT been run. No application-code changes are claimed in this commit.
+Branche de travail : `audit/backend-security-hardening` (PR #2, ouverte en brouillon vers `main`)
 
-## Executive assessment
+Base examinée : `main` à `97221ef335d1c29937b6a551e9096992628cac97`
+Périmètre : les neuf constats prioritaires du rapport initial couvrant CSRF, rotation des refresh tokens, rejeu TOTP, admission du rate limiter sensible, quotas d’upload, migrations de schéma, secrets MFA historiques, OCR et portée du limiteur général.
 
-**Preliminary score: 5/10 (security design has meaningful controls, but several critical concurrency and request-origin gaps remain).**
+**Ce rapport documente des correctifs et des tests sur la branche de la PR. Il ne constitue ni une approbation de production, ni une recommandation de fusion ou de déploiement.** Aucun changement n’a été fait sur `main`; la PR n’a pas été fusionnée et le backend n’a pas été déployé.
 
-Top risks:
-1. **HIGH — CSRF policy fails open when both Origin and Referer are absent.** `csrf_violation()` returns false for unsafe methods unless `Sec-Fetch-Site: cross-site` is present. This does not meet the requested strict Origin/Referer validation policy.
-2. **HIGH — refresh-token rotation is not atomic.** `/api/auth/refresh` checks revocation, then revokes and issues a replacement in separate logical steps. Two concurrent requests can both pass the initial check and both receive new sessions. The unique revocation row does not make the check-and-consume operation atomic.
-3. **HIGH — TOTP replay protection is vulnerable across concurrent challenges.** The code checks `mfa_last_step` before committing the new step. The challenge consumption update is atomic per challenge, but two different valid challenges can race against the same user step; MFA settings verification has the same read-then-write shape.
+## Résumé
 
-## Findings
+Six risques de sécurité/concurrence ont été confirmés et corrigés sur la branche : politique CSRF permissive en l’absence de provenance, consommation non atomique des refresh tokens, rejeu TOTP concurrent, dépassement concurrent des admissions du limiteur sensible, dépassement concurrent des quotas d’upload et secrets MFA historiques en clair. Le défaut de borne de durée Tesseract a également été corrigé. Les migrations non versionnées restent une dette d’exploitation; le constat OCR était partiel, et le limiteur général en mémoire reste volontairement local à chaque processus.
 
-| Severity | File | Finding | Impact | Required remediation |
-|---|---|---|---|---|
-| HIGH | `backend/app/security.py` — `csrf_violation` | Unsafe requests with neither Origin nor Referer are accepted unless Fetch Metadata explicitly says cross-site. | Requests without browser provenance bypass the requested strict policy; cookie-authenticated endpoints rely on middleware. | Define explicit trusted non-browser policy if required; otherwise reject missing, malformed, opaque/null, and foreign origins on every unsafe method. Add endpoint/middleware tests. |
-| HIGH | `backend/app/routes/auth.py` — `refresh`; `backend/app/token_store.py` | Refresh validation and revocation are separate operations; `revoke()` is idempotent but does not provide an atomic consume-if-unused primitive. | Concurrent replay of one refresh token may mint multiple successor sessions. | Add atomic conditional consume/rotation in one DB transaction (row lock where supported or insert-on-conflict/conditional state transition); test simultaneous requests on PostgreSQL. |
-| HIGH | `backend/app/routes/auth.py` — `mfa_verify`; `backend/app/routes/mfa.py`; `backend/app/security.py` | TOTP step is checked in Python then persisted without a conditional compare-and-set on the user's previous step. | Same time-step OTP may be accepted concurrently on separate challenges or settings requests. | Persist accepted step with an atomic `UPDATE ... WHERE mfa_last_step IS NULL OR mfa_last_step < :step`; require exactly one row updated in the same transaction as challenge consumption. |
-| HIGH | `backend/app/rate_limit.py` — `is_blocked` / `record` / `enforce` | Block check and hit increment are separate transactions. Increment itself is atomic, but enforcement is not. | Concurrent requests can all pass the threshold check before any increment commits. | Replace with one atomic DB operation that increments only below limit and returns the resulting count; add concurrency tests. |
-| HIGH | `backend/app/routes/documents.py` — `upload` | Per-user file-count and byte quotas are read before file persistence and insert, without an atomic reservation/lock. | Concurrent uploads can exceed 500 files / 500 MiB even though each request individually passes the check. | Serialize quota reservation per user or use a transactionally maintained usage row and release reservation on failed storage/DB writes. |
-| MEDIUM | `backend/app/main.py` — `run_light_migrations` | Startup performs schema changes and a dossier status rewrite outside a versioned migration framework. SQLite table rebuild and PostgreSQL DDL paths differ; startup migration has no explicit migration ledger. | Deploy-time locks, repeated DDL, partial upgrade risk, and difficult rollback/compatibility review. | Move changes to versioned Alembic migrations; test upgrade from representative SQLite and PostgreSQL snapshots; back up before rollout. |
-| MEDIUM | `backend/app/security.py` — `encrypt_secret` / `decrypt_secret` | Encryption is optional in the helper and legacy plaintext MFA secrets remain readable. Production startup checks the key, but existing plaintext records are not migrated/re-encrypted here. | Existing TOTP secrets may remain plaintext at rest after enabling the production key. | Add a controlled data migration to encrypt legacy values, verify completion, then reject plaintext MFA secrets in production. |
-| MEDIUM | `backend/app/routes/documents.py` — `quality_check`, `analyze` | OCR/quality processing is synchronous inside regular route handlers. | Worker thread/event-loop capacity and latency can degrade under concurrent large-document workloads. | Move CPU/blocking processing to bounded worker execution; apply timeouts and per-user concurrency limits. |
-| MEDIUM | `backend/app/routes/documents.py` — upload | Streaming body limit is enforced by ASGI middleware and route reads are chunked, but multipart overhead is allowed separately and quota accounting remains race-prone. | Validate reverse-proxy/server limits and test chunked requests without Content-Length end-to-end. | Add integration tests through the deployed ASGI stack and proxy; ensure the 10 MiB file limit and total request limit are independently enforced. |
-| MEDIUM | `backend/app/main.py` — middleware | The generic in-memory limiter is per-process, not shared across workers. | Horizontal scaling multiplies effective global request limits. | Treat it only as a burst guard; use shared storage/gateway limiting for global controls. |
-| MEDIUM | `backend/app/routes/auth.py` — `_revoke_cookie` / logout | Logout revokes presented cookies, but access/refresh revocation is not a single atomic transaction and logout-all relies on token-version checks at access validation. | Operationally inconsistent revocation under concurrent requests; confirm every authenticated route uses the dependency. | Consolidate session state transitions and test access + refresh revocation under concurrent logout/refresh. |
+Validation locale : **183 tests réussis** avec `pytest -q`; `python -m compileall -q app tests` et `git diff --check` réussis. Les tests concurrents couvrent SQLite fichier. Aucun serveur PostgreSQL ni Docker n’étant disponible, aucune validation d’intégration PostgreSQL n’a eu lieu. Les tests émettent des avertissements préexistants/importants à traiter, notamment des clés JWT de test trop courtes et la dépréciation Python de `crypt` via `passlib`.
 
-## Controls observed (not proof of complete coverage)
+## Vérification des neuf constats
 
-- JWT decode pins an explicit algorithm allow-list, issuer, audience, required claims, and expected token type; access and refresh use different keys.
-- Production startup defaults ENV to production and requires distinct sufficiently long JWT secrets, HTTPS origins, and a Fernet key.
-- Login for unknown users performs a dummy bcrypt verification.
-- MFA challenge cookie is HttpOnly, SameSite=Strict, and five minutes; challenge attempts are capped.
-- Document uploads read in chunks, check magic MIME against extension, sanitize display filenames, and store files under random IDs with restrictive local permissions.
-- Document and dossier lookups shown in the inspected routes scope by user/owner and return not-found for foreign resources.
-- Pending-action decision uses a conditional update, preventing two successful decisions.
-- Automation live runs use an HMAC input fingerprint and a 30-second duplicate window (database uniqueness/atomicity under concurrent identical requests still needs validation).
-- CSV formula neutralization, import non-destructiveness, dossier version conflicts, archived-state restrictions, and retention rules require targeted tests against the full route/service code before being signed off.
+| # | Constat initial | Évaluation du code | Correctif / état |
+|---|---|---|---|
+| 1 | CSRF : requête dangereuse acceptée quand `Origin` et `Referer` sont absents | **Confirmé.** La politique laissait passer certaines requêtes sans provenance vérifiable. | **Corrigé.** Les requêtes dangereuses échouent désormais fermé si aucune origine/référent autorisé et vérifiable n’est fourni. Les tests de clients HTTP envoient l’Origin attendu; des cas sans origine et d’origine étrangère sont testés. |
+| 2 | Rotation des refresh tokens non atomique | **Confirmé.** Vérifier puis révoquer séparément permettait à deux requêtes concurrentes d’utiliser le même JTI. | **Corrigé.** `token_store.consume()` consomme le JTI par insertion atomique avec conflit ignoré; un seul appel concurrent peut le consommer. Test de concurrence SQLite fichier. |
+| 3 | Rejeu TOTP possible entre défis concurrents | **Confirmé.** La lecture du dernier pas TOTP suivie d’une écriture non conditionnelle permettait une course. | **Corrigé.** Comparaison-et-échange SQL conditionnel (`advance_totp_step`) : une seule requête peut faire avancer le pas. Test concurrent sur SQLite fichier. |
+| 4 | Admission sensible du rate limiter non atomique | **Confirmé.** La vérification de blocage et l’incrément séparés pouvaient laisser dépasser le seuil sous concurrence. | **Corrigé.** Réservation/incrément conditionnels atomiques en base; les tentatives sensibles sont comptées avant validation des identifiants/codes, succès compris, et le compteur du compte est réinitialisé après une connexion réussie. Test de concurrence SQLite fichier. |
+| 5 | Quotas de fichiers et d’octets dépassables par des uploads concurrents | **Confirmé.** Plusieurs uploads pouvaient vérifier le même quota avant leurs insertions. | **Corrigé.** Verrou d’écriture SQLite (`BEGIN IMMEDIATE`) ou verrou de ligne PostgreSQL (`FOR UPDATE`) autour de la vérification et de la mutation en base. En cas d’échec du commit, le fichier enregistré est supprimé. Le chemin PostgreSQL est implémenté mais non exécuté ici. |
+| 6 | Modifications de schéma au démarrage sans versionnement | **Confirmé comme dette d’exploitation**, pas comme vulnérabilité immédiate démontrée. | **Non résolu dans ce changement.** L’absence de ledger Alembic, les verrous et la difficulté de retour arrière justifient une recommandation distincte : introduire des migrations versionnées et tester les chemins de mise à niveau sur des copies de bases représentatives. |
+| 7 | Secrets MFA historiques possiblement stockés en clair | **Confirmé.** Des valeurs historiques pouvaient rester en clair même après configuration de chiffrement. | **Corrigé avec migration rétrocompatible.** `migrate_legacy_mfa_secrets()` chiffre les secrets historiques éligibles et est idempotente; le lifespan l’exécute après validation de la configuration et avant de servir les requêtes. Test de migration/répétition dans la suite. Prévoir une sauvegarde et une vérification adaptée à l’environnement réel avant mise en production. |
+| 8 | OCR synchrone pouvant bloquer la capacité de traitement | **Partiellement confirmé.** Les routes OCR sont des handlers FastAPI synchrones, donc exécutés dans le pool de threads plutôt que de bloquer directement la boucle async. Tesseract pouvait néanmoins occuper longtemps un worker; un OCR personnalisé peut encore ne pas être borné. | **Partiellement corrigé.** Tesseract utilise désormais un délai maximal de 30 secondes; test du timeout. Une file de travaux bornée et une limite de concurrence restent des améliorations possibles pour les charges élevées et les moteurs OCR personnalisés. |
+| 9 | Limiteur général en mémoire non partagé entre processus | **Confirmé et déjà documenté comme best-effort.** Chaque processus possède son état; les limites ne sont donc pas globales en déploiement multi-worker. | **Non modifié.** Il reste un garde-fou local contre les rafales, non une limite globale. Si une limite globale est requise, la déplacer vers un stockage partagé ou une passerelle. |
 
-## Delivery gate
+## Changements de code et tests
 
-No code fix, pytest run, PostgreSQL test, race reproduction, or production validation is represented as complete in this commit. Do not deploy based on this report. The high-severity findings above must be fixed and covered by automated tests in follow-up commits on this branch. In particular, the current state should not be described as having passed the requested hardening work.
+Les changements sont dans `backend/app/security.py`, `token_store.py`, `rate_limit.py`, `routes/auth.py`, `routes/mfa.py`, `routes/documents.py`, `main.py` et `ocr.py`, avec tests de régression/concurrence dans `backend/tests/`. Le README précise la sémantique de décompte des tentatives et le statut des migrations versionnées.
+
+Résultats constatés dans le clone local, sur `audit/backend-security-hardening` :
+
+- `pytest -q` : **183 passed**, code de sortie 0 (66,40 s).
+- `tests/test_security_concurrency.py` : **5 passed** lors de l’exécution ciblée précédente, avec SQLite fichier.
+- Suite ciblée auth/sécurité/documents : **104 passed** lors de l’exécution ciblée précédente.
+- `python -m compileall -q app tests` : réussi.
+- `git diff --check` : réussi.
+
+Les avertissements incluent des longueurs de secrets JWT inférieures aux recommandations cryptographiques dans les fixtures de tests et la dépréciation de `crypt` importé par `passlib`. Ils ne sont pas assimilés à un échec des tests, mais les fixtures devraient être renforcées et la dépendance évaluée séparément.
+
+## Limites et recommandations non signées
+
+- **PostgreSQL n’était pas disponible** (pas de serveur PostgreSQL ni Docker); aucun test réel des verrous, de l’upsert conditionnel ou des migrations sur PostgreSQL n’a été réalisé. Exécuter les tests d’intégration et les scénarios de concurrence sur PostgreSQL avant toute décision de production.
+- SQLite fichier valide les scénarios concurrents ciblés sur SQLite seulement et ne prouve pas le comportement de production sur PostgreSQL.
+- Les migrations Alembic/versionnées restent à mettre en place. Le README recommande explicitement de sauvegarder et d’essayer les migrations sur une copie.
+- Vérifier séparément en intégration la limite de requête complète, les contraintes du proxy, les opérations logout/refresh simultanées et les flux d’automatisation à forte concurrence; ces sujets ne sont pas déclarés résolus par les neuf correctifs ci-dessus.
+- Revoir la gestion des clés et remplacer les clés JWT courtes des tests. Les contrôles d’exécution de production et les secrets réels doivent être validés dans l’environnement de déploiement, absent de cette vérification.
+
+## Porte de livraison
+
+Ces résultats autorisent uniquement à examiner les changements sur la branche de la PR. Ils **n’autorisent pas** une fusion, un déploiement, ni une déclaration de préparation production. Garder la PR ouverte et en brouillon; obtenir une revue indépendante, valider PostgreSQL et les migrations versionnées, puis prendre séparément toute décision de fusion/déploiement.

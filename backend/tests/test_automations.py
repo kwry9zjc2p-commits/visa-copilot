@@ -20,7 +20,7 @@ def setup_db():
 
 
 def make_client(email="owner@example.com", sector="exporter"):
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     body = {"email": email, "password": "Pass1234"}
     if sector:
         body["business_sector"] = sector
@@ -39,13 +39,13 @@ def create_ready(client, mode=None):
 
 
 def test_requires_authentication():
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     assert client.get("/api/automations").status_code == 401
     assert client.get("/api/actions").status_code == 401
 
 
 def test_register_rejects_unknown_sector():
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     res = client.post("/api/auth/register", json={"email": "x@example.com", "password": "Pass1234", "business_sector": "casino"})
     assert res.status_code == 400
 

@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
 
+OCR_TIMEOUT_SECONDS = 30
+
 
 class OCRUnavailableError(RuntimeError):
     """Raised when no real OCR engine is configured for document analysis."""
@@ -37,7 +39,7 @@ class TesseractOCR(OCREngine):
 
         try:
             with Image.open(path) as image:
-                return pytesseract.image_to_string(image)
+                return pytesseract.image_to_string(image, timeout=OCR_TIMEOUT_SECONDS)
         except Exception as exc:
             raise OCRUnavailableError(
                 "Le document n’a pas pu être lu par le moteur OCR configuré."

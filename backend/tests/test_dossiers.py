@@ -39,7 +39,7 @@ def setup_db():
 
 
 def make_client(email="owner@example.com"):
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     res = client.post("/api/auth/register", json={"email": email, "password": "Pass1234", "business_sector": "exporter"})
     assert res.status_code == 200
     return client
@@ -70,7 +70,7 @@ test_run.__test__ = False  # helper, not a test
 
 # --------------------------------------------------------------------------- CRUD and validation
 def test_requires_authentication():
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     assert client.get("/api/dossiers").status_code == 401
     assert client.post("/api/dossiers", json={}).status_code == 401
 

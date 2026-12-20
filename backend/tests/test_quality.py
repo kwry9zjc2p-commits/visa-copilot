@@ -21,7 +21,7 @@ def setup_db():
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return TestClient(app, headers={"Origin": "http://localhost:3000"})
 
 def upload_doc(client,filename,content,mime):
     client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})

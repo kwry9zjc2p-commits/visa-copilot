@@ -1,10 +1,11 @@
 """Rate limiting for sensitive endpoints, plus a bounded per-process limiter for the whole API.
 
-Sensitive limits (login, MFA, registration, uploads) are counted in the application database
-(``rate_limit_buckets``): every worker process shares them and they survive a restart, without
-requiring Redis. Keys are stored as SHA-256 digests, so e-mail addresses and IP addresses are not
-kept in clear in this table. Buckets are fixed windows; expired rows are removed by the
-retention purge.
+Sensitive operation attempts (login, MFA, registration, uploads) are admitted and counted
+atomically in the application database (``rate_limit_buckets``): every worker process using the
+same database shares them and they survive a restart, without requiring Redis. Login and MFA
+attempts are reserved before credential/code verification. Keys are stored as SHA-256 digests, so
+e-mail addresses and IP addresses are not kept in clear in this table. Buckets are fixed windows;
+expired rows are removed by the retention purge.
 
 The general limiter (``RATE_LIMIT_PER_MIN``) stays in memory and is per process: it only smooths
 bursts. Its memory use is bounded (identifiers in paths are grouped, stale keys are pruned).
@@ -20,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
+from sqlalchemy import case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -91,6 +93,47 @@ def is_blocked(db: Session, limit: Limit, subject: str) -> bool:
     return bucket is not None and bucket.hits >= limit.max_hits
 
 
+def consume(db: Session, limit: Limit, subject: str, now: datetime | None = None) -> bool:
+    """Atomically admit and count one attempt, enforcing the threshold across workers."""
+    key = _digest(limit, subject)
+    now = now or _now()
+    expires = now + timedelta(seconds=limit.window_seconds)
+    dialect = db.get_bind().dialect.name
+    if dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+    elif dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    else:
+        raise RuntimeError(f"Atomic rate limiting is unsupported for database dialect {dialect!r}")
+
+    inserted = db.execute(
+        insert(RateLimitBucket)
+        .values(key=key, hits=1, expires_at=expires)
+        .on_conflict_do_nothing(index_elements=[RateLimitBucket.key])
+    ).rowcount == 1
+    if inserted:
+        db.commit()
+        return True
+
+    expired = RateLimitBucket.expires_at <= now
+    updated = (
+        db.query(RateLimitBucket)
+        .filter(
+            RateLimitBucket.key == key,
+            (expired) | (RateLimitBucket.hits < limit.max_hits),
+        )
+        .update(
+            {
+                RateLimitBucket.hits: case((expired, 1), else_=RateLimitBucket.hits + 1),
+                RateLimitBucket.expires_at: case((expired, expires), else_=RateLimitBucket.expires_at),
+            },
+            synchronize_session=False,
+        )
+    )
+    db.commit()
+    return updated == 1
+
+
 def record(db: Session, limit: Limit, subject: str) -> int:
     """Count one hit in the current window and return the new total."""
     key, now = _digest(limit, subject), _now()
@@ -112,16 +155,16 @@ def record(db: Session, limit: Limit, subject: str) -> int:
     return bucket.hits
 
 
-def reset(db: Session, limit: Limit, subject: str) -> None:
+def reset(db: Session, limit: Limit, subject: str, *, commit: bool = True) -> None:
     db.query(RateLimitBucket).filter(RateLimitBucket.key == _digest(limit, subject)).delete(synchronize_session=False)
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def enforce(db: Session, limit: Limit, subject: str) -> None:
-    """Count the hit and refuse it with 429 when the window is already full."""
-    if is_blocked(db, limit, subject):
+    """Count every attempted operation atomically; refuse it when the window is full."""
+    if not consume(db, limit, subject):
         raise HTTPException(429, TOO_MANY)
-    record(db, limit, subject)
 
 
 def purge_expired(db: Session, now: datetime | None = None) -> int:

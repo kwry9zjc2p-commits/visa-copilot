@@ -16,7 +16,7 @@ def setup_db():
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return TestClient(app, headers={"Origin": "http://localhost:3000"})
 
 def make_admin(client,email="admin@b.com"):
     client.post("/api/auth/register",json={"email":email,"password":"Pass1234"})
@@ -39,7 +39,7 @@ def test_admin_list_automations(client):
 
 def test_admin_toggle_admin(client):
     make_admin(client)
-    with TestClient(app) as target_client:
+    with TestClient(app, headers={"Origin": "http://localhost:3000"}) as target_client:
         target_client.post("/api/auth/register",json={"email":"user@b.com","password":"Pass1234"})
     db=SessionLocal()
     u=db.query(User).filter(User.email=="user@b.com").first()

@@ -34,8 +34,8 @@ from ..automation.catalog import SECTORS
 from ..database import get_db
 from ..models import AuthChallenge, User
 from ..schemas import UserCreate
-from ..security import decrypt_secret, verify_totp
-from ..token_store import is_revoked, revoke
+from ..security import advance_totp_step, decrypt_secret, verify_totp
+from ..token_store import consume as consume_token, is_revoked, revoke
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 MFA_COOKIE = "vc_mfa"
@@ -114,12 +114,10 @@ def login(request: Request, response: Response, form: OAuth2PasswordRequestForm 
     email, ip = normalize_email(form.username), client_ip(request)
     account_limit, ip_limit = rate_limit.login_account_limit(), rate_limit.login_ip_limit()
     # Same answer whether or not the account exists, so the lock does not reveal registered e-mails.
-    if rate_limit.is_blocked(db, account_limit, email) or rate_limit.is_blocked(db, ip_limit, ip):
+    if not rate_limit.consume(db, account_limit, email) or not rate_limit.consume(db, ip_limit, ip):
         raise HTTPException(429, rate_limit.TOO_MANY)
     u = find_user_by_email(db, email)
     if not verify_password_or_dummy(form.password, u):
-        rate_limit.record(db, account_limit, email)
-        rate_limit.record(db, ip_limit, ip)
         raise HTTPException(401, "Invalid credentials")
     rate_limit.reset(db, account_limit, email)
     if u.mfa_enabled:
@@ -165,13 +163,16 @@ def mfa_verify(payload: MFAVerify, request: Request, response: Response, db: Ses
 
     # Per-account limit across every challenge: new logins cannot reset the TOTP guess budget.
     mfa_limit = rate_limit.mfa_account_limit()
-    if rate_limit.is_blocked(db, mfa_limit, str(u.id)):
+    if not rate_limit.consume(db, mfa_limit, str(u.id)):
         raise HTTPException(429, rate_limit.TOO_MANY)
     step = verify_totp(decrypt_secret(u.mfa_secret), payload.code, u.mfa_last_step)
     if step is None:
-        challenge.attempts += 1
+        db.query(AuthChallenge).filter(
+            AuthChallenge.id == challenge.id,
+            AuthChallenge.consumed_at.is_(None),
+            AuthChallenge.attempts < MFA_MAX_ATTEMPTS,
+        ).update({AuthChallenge.attempts: AuthChallenge.attempts + 1}, synchronize_session=False)
         db.commit()
-        rate_limit.record(db, mfa_limit, str(u.id))
         raise HTTPException(401, "Invalid code")
     # Atomic single use: only one concurrent request can consume the challenge.
     consumed = (
@@ -182,7 +183,9 @@ def mfa_verify(payload: MFAVerify, request: Request, response: Response, db: Ses
     if consumed != 1:
         db.rollback()
         raise invalid
-    u.mfa_last_step = step
+    if not advance_totp_step(db, u.id, step):
+        db.rollback()
+        raise HTTPException(401, "Invalid code")
     db.commit()
     rate_limit.reset(db, mfa_limit, str(u.id))
     response.delete_cookie(key=MFA_COOKIE, path="/api/auth")
@@ -198,10 +201,10 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
         payload = decode_token(token, REFRESH_SECRET, expected_type="refresh")
     except JWTError:
         raise HTTPException(401, "Invalid refresh token")
-    if is_revoked(db, payload.get("jti")): raise HTTPException(401, "Refresh token revoked")
     u = user_for_session(db, payload)
     if not u: raise HTTPException(401, "Invalid refresh token")
-    revoke(db, payload.get("jti"), datetime.fromtimestamp(payload["exp"], timezone.utc))
+    if not consume_token(db, payload.get("jti"), datetime.fromtimestamp(payload["exp"], timezone.utc)):
+        raise HTTPException(401, "Refresh token revoked")
     issue_session(response, u)
     return {"message": "refreshed"}
 

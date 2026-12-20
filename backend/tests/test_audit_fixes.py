@@ -33,7 +33,7 @@ def setup_db():
 
 
 def registered(email="mfa@example.com", sector="exporter"):
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     body = {"email": email, "password": PASSWORD, "business_sector": sector}
     assert client.post("/api/auth/register", json=body).status_code == 200
     return client
@@ -64,7 +64,7 @@ def login(client, email="mfa@example.com"):
 # --------------------------------------------------------------------------- MFA
 def test_direct_mfa_verify_without_password_step_gives_no_session():
     secret = mfa_user()
-    attacker = TestClient(app)
+    attacker = TestClient(app, headers={"Origin": "http://localhost:3000"})
     res = attacker.post("/api/auth/mfa/verify", json={"email": "mfa@example.com", "code": next_code(secret)})
     assert res.status_code == 401
     assert "vc_token" not in res.cookies
@@ -73,7 +73,7 @@ def test_direct_mfa_verify_without_password_step_gives_no_session():
 
 def test_login_with_mfa_returns_challenge_not_session_then_verify_succeeds():
     secret = mfa_user()
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     res = login(client)
     assert res.status_code == 200 and res.json()["mfa_required"] is True
     assert "vc_token" not in res.cookies and "vc_mfa" in res.cookies
@@ -85,23 +85,23 @@ def test_login_with_mfa_returns_challenge_not_session_then_verify_succeeds():
 
 def test_challenge_is_single_use_and_code_cannot_be_replayed():
     secret = mfa_user()
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     login(client)
     challenge = client.cookies.get("vc_mfa")
     code = next_code(secret)
     assert client.post("/api/auth/mfa/verify", json={"code": code}).status_code == 200
-    replay = TestClient(app)
+    replay = TestClient(app, headers={"Origin": "http://localhost:3000"})
     replay.cookies.set("vc_mfa", challenge, path="/api/auth")
     assert replay.post("/api/auth/mfa/verify", json={"code": code}).status_code == 401
     # New challenge, same (already used) code: refused too.
-    other = TestClient(app)
+    other = TestClient(app, headers={"Origin": "http://localhost:3000"})
     login(other)
     assert other.post("/api/auth/mfa/verify", json={"code": code}).status_code == 401
 
 
 def test_challenge_bound_to_user_email_and_attempt_limit():
     secret = mfa_user()
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     login(client)
     assert client.post("/api/auth/mfa/verify", json={"email": "other@example.com", "code": next_code(secret)}).status_code == 401
     for _ in range(5):
@@ -112,7 +112,7 @@ def test_challenge_bound_to_user_email_and_attempt_limit():
 
 def test_expired_challenge_is_refused():
     secret = mfa_user()
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     login(client)
     db = SessionLocal()
     db.query(AuthChallenge).update({AuthChallenge.expires_at: datetime.now(timezone.utc) - timedelta(minutes=1)})
@@ -162,7 +162,7 @@ def test_logout_revocation_is_persisted_and_shared():
     assert db.query(RevokedToken).count() == 2  # stored in the database, not in process memory
     db.close()
     # A fresh client stands for another worker or a restarted process.
-    other = TestClient(app)
+    other = TestClient(app, headers={"Origin": "http://localhost:3000"})
     other.cookies.set("vc_token", access)
     assert other.get("/api/automations").status_code == 401
     other.cookies.set("vc_refresh", refresh, path="/api/auth")
@@ -173,7 +173,7 @@ def test_refresh_token_rotation_rejects_reuse():
     client = registered("rot@example.com")
     old = client.cookies.get("vc_refresh")
     assert client.post("/api/auth/refresh").status_code == 200
-    thief = TestClient(app)
+    thief = TestClient(app, headers={"Origin": "http://localhost:3000"})
     thief.cookies.set("vc_refresh", old, path="/api/auth")
     assert thief.post("/api/auth/refresh").status_code == 401
 
@@ -181,31 +181,36 @@ def test_refresh_token_rotation_rejects_reuse():
 def test_access_token_cannot_be_used_as_refresh():
     client = registered("type@example.com")
     access = client.cookies.get("vc_token")
-    other = TestClient(app)
+    other = TestClient(app, headers={"Origin": "http://localhost:3000"})
     other.cookies.set("vc_refresh", access, path="/api/auth")
     assert other.post("/api/auth/refresh").status_code == 401
 
 
 # --------------------------------------------------------------------------- CSRF / rate limit
-def test_csrf_foreign_origin_rejected_allowed_origin_and_no_origin_pass():
+def test_csrf_foreign_origin_rejected_allowed_origin_and_no_origin_refused():
     client = registered("csrf@example.com")
     bad = client.post("/api/automations/pause-all", headers={"Origin": "https://evil.example"})
     assert bad.status_code == 403 and bad.json()["detail"]["code"] == "csrf_origin_rejected"
-    assert client.post("/api/automations/pause-all", headers={"Referer": "https://evil.example/page"}).status_code == 403
     assert client.post("/api/automations/pause-all", headers={"Origin": "http://localhost:3000"}).status_code == 200
-    assert client.post("/api/automations/pause-all").status_code == 200
+    no_origin = TestClient(app)
+    no_origin.headers.pop("origin", None)
+    no_origin.cookies.update(client.cookies)
+    assert no_origin.post("/api/automations/pause-all", headers={"Referer": "https://evil.example/page"}).status_code == 403
+    rejected = no_origin.post("/api/automations/pause-all", headers={"Sec-Fetch-Site": "same-origin"})
+    assert rejected.status_code == 403 and rejected.json()["detail"]["code"] == "csrf_origin_rejected"
     assert client.get("/api/automations", headers={"Origin": "https://evil.example"}).status_code == 200
 
 
 def test_csrf_helper_sec_fetch_site():
     assert csrf_violation("POST", {"sec-fetch-site": "cross-site"}, "http://api", []) is True
-    assert csrf_violation("POST", {"sec-fetch-site": "same-origin"}, "http://api", []) is False
+    assert csrf_violation("POST", {"sec-fetch-site": "same-origin"}, "http://api", []) is True
+    assert csrf_violation("POST", {"referer": "not-a-url"}, "http://api", []) is True
     assert csrf_violation("GET", {"origin": "https://evil.example"}, "http://api", []) is False
 
 
 def test_rate_limit_answers_429_not_500(monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_PER_MIN", "2")
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     codes = [client.post("/api/auth/login", data={"username": "x@example.com", "password": "bad"}).status_code for _ in range(3)]
     assert codes == [401, 401, 429]
 
