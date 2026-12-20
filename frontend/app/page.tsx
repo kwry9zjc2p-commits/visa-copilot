@@ -62,20 +62,65 @@ export default function DashboardPage() {
     return time(b) - time(a);
   });
   const visibleAutomations = orderedAutomations.slice(0, 3);
+  const activeAutomations = automations.filter((item) => item.status === "active").length;
 
   return (
     <div className="space-y-7">
-      <PageHeader
-        title={t("overview.title")}
-        intro={t("overview.subtitle")}
-        actions={<Link href="/automations/new" className="btn-primary inline-flex items-center gap-2"><Icon name="plus" />{t("overview.newAutomation")}</Link>}
-      />
+      <section className="relative isolate overflow-hidden rounded-3xl border border-[#e7e7df] bg-white p-5 shadow-[0_2px_12px_rgba(17,17,17,0.04)] sm:p-7">
+        <div aria-hidden="true" className="pointer-events-none absolute -end-16 -top-24 -z-10 h-64 w-64 rounded-full bg-emerald-100/70 blur-3xl" />
+        <div className="relative flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0 space-y-3">
+            <p className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-emerald-800">
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-emerald-600" />
+              {t("overview.snapshot.eyebrow")}
+            </p>
+            <div className="space-y-2">
+              <h1 className="text-2xl font-semibold tracking-[-0.035em] text-slate-950 sm:text-3xl">{t("overview.title")}</h1>
+              <p className="max-w-2xl leading-relaxed text-slate-600">{t("overview.subtitle")}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-700">
+              <span className="badge bg-emerald-50 text-emerald-900">{t("sectorPicker.current", { sector: t(`sector.${sector}`) })}</span>
+              {sectorInfo && sectorInfo.status !== "available" && <span className="badge bg-slate-100 text-slate-800">{t(`sector.status.${sectorInfo.status}`)}</span>}
+              <button type="button" className="link min-h-11 px-1" onClick={() => setChangingSector(true)}>{t("sectorPicker.change")}</button>
+            </div>
+          </div>
+          <Link href="/automations/new" className="btn-primary inline-flex w-full shrink-0 items-center gap-2 sm:w-auto">
+            <Icon name="plus" />{t("overview.newAutomation")}
+          </Link>
+        </div>
+      </section>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-700">
-        <span>{t("sectorPicker.current", { sector: t(`sector.${sector}`) })}</span>
-        {sectorInfo && sectorInfo.status !== "available" && <span className="badge bg-slate-100 text-slate-800">{t(`sector.status.${sectorInfo.status}`)}</span>}
-        <button type="button" className="link min-h-11" onClick={() => setChangingSector(true)}>{t("sectorPicker.change")}</button>
-      </div>
+      <section aria-labelledby="overview-snapshot-title" className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+        <h2 id="overview-snapshot-title" className="sr-only">{t("overview.snapshot.eyebrow")}</h2>
+        <article className="min-h-32 rounded-2xl border border-[#e7e7df] bg-white p-4 shadow-[0_1px_3px_rgba(17,17,17,0.04)] sm:min-h-36 sm:p-5">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="text-sm font-semibold leading-snug text-slate-700">{t("overview.snapshot.total")}</h3>
+            <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-700"><Icon name="workflow" /></span>
+          </div>
+          <p className="mt-2 text-3xl font-semibold tabular-nums tracking-tight text-slate-950">{automations.length}</p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm">{t("overview.snapshot.totalHint")}</p>
+        </article>
+        <article className="min-h-32 rounded-2xl border border-[#e7e7df] bg-white p-4 shadow-[0_1px_3px_rgba(17,17,17,0.04)] sm:min-h-36 sm:p-5">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="text-sm font-semibold leading-snug text-slate-700">{t("overview.snapshot.active")}</h3>
+            <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-800"><Icon name="play" /></span>
+          </div>
+          <p className="mt-2 text-3xl font-semibold tabular-nums tracking-tight text-slate-950">{activeAutomations}</p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm">{t("overview.snapshot.activeHint")}</p>
+        </article>
+        <Link href="/approvals" className="group min-h-32 rounded-2xl border border-amber-200 bg-amber-50/60 p-4 shadow-[0_1px_3px_rgba(17,17,17,0.04)] transition hover:border-amber-400 hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-950 sm:min-h-36 sm:p-5">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="text-sm font-semibold leading-snug text-amber-950">{t("overview.snapshot.pending")}</h3>
+            <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-amber-800"><Icon name="check" /></span>
+          </div>
+          <div className="mt-2 flex items-end justify-between gap-2">
+            <p className="text-3xl font-semibold tabular-nums tracking-tight text-slate-950">{pending}</p>
+            <Icon name="arrow" className="mb-1 h-4 w-4 text-amber-900 transition-transform group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5" />
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-slate-700 sm:text-sm">{t("overview.snapshot.pendingHint")}</p>
+        </Link>
+      </section>
+
       {sectorInfo?.note && <p className="alert-warning text-sm">{sectorInfo.note}</p>}
 
       <NextSteps automations={automations} pending={pending} />

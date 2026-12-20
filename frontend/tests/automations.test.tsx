@@ -123,6 +123,30 @@ describe("Dashboard", () => {
     expect(screen.queryByRole("link", { name: `Commencer : ${QUOTE.title}` })).not.toBeInTheDocument();
   });
 
+  it("summarizes real automation and approval counts in the workspace snapshot", async () => {
+    setRoutes([
+      { path: "/api/profile", body: PROFILE },
+      { path: "/api/catalog", body: CATALOG },
+      { path: "/api/automations", body: [
+        { ...detail(), id: 1, name: "Workflow actif", status: "active" },
+        { ...detail(), id: 2, name: "Workflow en préparation", status: "draft" },
+      ] },
+      { path: "/api/actions?status=pending", body: [{ id: 1 }, { id: 2 }] },
+      { path: "/api/actions?status=todo", body: [] },
+      { path: "/api/dossiers?review=true&page_size=1", body: { items: [], total: 0, page: 1, page_size: 1 } },
+    ]);
+
+    renderWithProviders(<DashboardPage />);
+
+    const snapshot = await screen.findByRole("region", { name: "Votre espace de travail" });
+    expect(within(snapshot).getByRole("heading", { name: "Automatisations" })).toBeInTheDocument();
+    expect(within(snapshot).getByRole("heading", { name: "En activité" })).toBeInTheDocument();
+    expect(within(snapshot).getByRole("heading", { name: "Validations" })).toBeInTheDocument();
+    expect(within(snapshot).getAllByText("2")).toHaveLength(2);
+    expect(within(snapshot).getByText("1")).toBeInTheDocument();
+    expect(within(snapshot).getByRole("link")).toHaveAttribute("href", "/approvals");
+  });
+
   it("filters workflows locally and supports keyboard navigation between tabs", async () => {
     setRoutes([
       { path: "/api/automations", body: [
