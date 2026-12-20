@@ -12,6 +12,7 @@ from app.ocr import OCREngine,set_engine
 from fastapi import HTTPException
 import asyncio
 from app.routes.documents import read_upload_limited,MAX_SIZE
+from app.ocr import OCRUnavailableError, TesseractOCR, OCR_TIMEOUT_SECONDS
 
 class FixtureOCR(OCREngine):
     def extract(self,path:str)->str:
@@ -28,14 +29,14 @@ def setup_db():
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return TestClient(app, headers={"Origin": "http://localhost:3000"})
 
 def test_upload_unauthenticated(client):
     res=client.post("/api/documents/upload",files={"file":("test.pdf",BytesIO(b"fake"),"application/pdf")})
     assert res.status_code==401
 
 def upload_valid_pdf(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     pdf_content=b"%PDF-1.4\n"+b"0"*100
     res=client.post("/api/documents/upload",files={"file":("test.pdf",BytesIO(pdf_content),"application/pdf")})
     assert res.status_code==200
@@ -87,12 +88,12 @@ def test_upload_size_is_bounded_before_full_read():
     assert upload.total_read==MAX_SIZE+1
 
 def test_upload_invalid_extension(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     res=client.post("/api/documents/upload",files={"file":("test.exe",BytesIO(b"fake"),"application/octet-stream")})
     assert res.status_code==400
 
 def test_upload_too_large(client):
-    client.post("/api/auth/register",json={"email":"a@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"a@b.com","password":"correct horse battery staple"})
     big=b"0"*(11*1024*1024)
     res=client.post("/api/documents/upload",files={"file":("big.pdf",BytesIO(big),"application/pdf")})
     assert res.status_code==413
@@ -101,3 +102,19 @@ def test_delete_document(client):
     doc_id=upload_valid_pdf(client)
     res=client.delete(f"/api/documents/{doc_id}")
     assert res.status_code==200
+
+def test_tesseract_ocr_timeout_is_bounded_and_reported(tmp_path,monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from PIL import Image
+
+    path=tmp_path/"scan.png"
+    Image.new("RGB",(2,2)).save(path)
+    received=[]
+    def slow_ocr(image,timeout=None):
+        received.append(timeout)
+        raise RuntimeError("tesseract timeout")
+    monkeypatch.setitem(sys.modules,"pytesseract",SimpleNamespace(image_to_string=slow_ocr))
+    with pytest.raises(OCRUnavailableError):
+        TesseractOCR().extract(str(path))
+    assert received==[OCR_TIMEOUT_SECONDS]

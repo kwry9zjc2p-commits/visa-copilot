@@ -29,28 +29,75 @@ SESSION_AUDIENCE = "copilote-pme-api"
 MFA_AUDIENCE = "copilote-pme-mfa"
 MFA_CHALLENGE_MINUTES = 5
 REQUIRED_CLAIMS = ["exp", "iat", "iss", "aud", "sub", "jti", "type"]
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-# Compared when the account does not exist, so a failed login takes the same time either way.
-_DUMMY_HASH = pwd_context.hash("not-a-real-password-" + uuid.uuid4().hex)
+PASSWORD_MIN_LENGTH = 15
+PASSWORD_MAX_LENGTH = 128
+BCRYPT_MAX_BYTES = 72
+pwd_context = CryptContext(
+    schemes=["argon2", "bcrypt"],
+    deprecated=["bcrypt"],
+    argon2__type="ID",
+    argon2__memory_cost=19456,
+    argon2__rounds=2,
+    argon2__parallelism=1,
+)
+_DUMMY_PASSWORD = "not-a-real-password-" + uuid.uuid4().hex
+_DUMMY_ARGON2_HASH = pwd_context.hash(_DUMMY_PASSWORD, scheme="argon2")
+_DUMMY_BCRYPT_HASH = pwd_context.hash(_DUMMY_PASSWORD, scheme="bcrypt")
 
 # Kept for the existing imports: JWT decoding errors.
 JWTError = InvalidTokenError
 
 
-def hash_password(p):
-    return pwd_context.hash(p)
+def hash_password(password: str) -> str:
+    return pwd_context.hash(password)
 
 
-def verify_password(p, h):
-    return pwd_context.verify(p, h)
+def _safe_verify(password: str, encoded_hash: str) -> bool:
+    try:
+        return pwd_context.verify(password, encoded_hash)
+    except (TypeError, ValueError):
+        return False
+
+
+def verify_password(password: str, encoded_hash: str) -> bool:
+    """Verify a hash without allowing bcrypt's 72-byte truncation to match a longer input."""
+    try:
+        if pwd_context.identify(encoded_hash) == "bcrypt" and len(password.encode("utf-8")) >= BCRYPT_MAX_BYTES:
+            return False
+    except (TypeError, ValueError):
+        return False
+    return _safe_verify(password, encoded_hash)
+
+
+def _dummy_password_work() -> None:
+    """Do one comparison per supported scheme, regardless of whether an account exists."""
+    _safe_verify(_DUMMY_PASSWORD, _DUMMY_ARGON2_HASH)
+    _safe_verify(_DUMMY_PASSWORD, _DUMMY_BCRYPT_HASH)
 
 
 def verify_password_or_dummy(password: str, user: User | None) -> bool:
-    """Constant-work password check: unknown accounts still cost one bcrypt comparison."""
-    if user is None:
-        pwd_context.verify(password, _DUMMY_HASH)
+    """Equalize Argon2/bcrypt work for unknown accounts and migrate valid legacy hashes."""
+    if user is None or len(password) > PASSWORD_MAX_LENGTH:
+        _dummy_password_work()
         return False
-    return verify_password(password, user.hashed_password)
+    try:
+        scheme = pwd_context.identify(user.hashed_password)
+        password_bytes = password.encode("utf-8")
+    except (TypeError, ValueError):
+        scheme = None
+        password_bytes = b""
+    if scheme not in {"argon2", "bcrypt"} or (scheme == "bcrypt" and len(password_bytes) >= BCRYPT_MAX_BYTES):
+        _dummy_password_work()
+        return False
+
+    valid = _safe_verify(password, user.hashed_password)
+    if scheme == "argon2":
+        _safe_verify(_DUMMY_PASSWORD, _DUMMY_BCRYPT_HASH)
+    else:
+        _safe_verify(_DUMMY_PASSWORD, _DUMMY_ARGON2_HASH)
+    if valid and pwd_context.needs_update(user.hashed_password):
+        user.hashed_password = hash_password(password)
+    return valid
 
 
 def normalize_email(value: str) -> str:

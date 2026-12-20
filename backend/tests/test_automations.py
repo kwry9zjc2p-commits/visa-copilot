@@ -20,8 +20,8 @@ def setup_db():
 
 
 def make_client(email="owner@example.com", sector="exporter"):
-    client = TestClient(app)
-    body = {"email": email, "password": "Pass1234"}
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
+    body = {"email": email, "password": "correct horse battery staple"}
     if sector:
         body["business_sector"] = sector
     assert client.post("/api/auth/register", json=body).status_code == 200
@@ -39,14 +39,14 @@ def create_ready(client, mode=None):
 
 
 def test_requires_authentication():
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     assert client.get("/api/automations").status_code == 401
     assert client.get("/api/actions").status_code == 401
 
 
 def test_register_rejects_unknown_sector():
-    client = TestClient(app)
-    res = client.post("/api/auth/register", json={"email": "x@example.com", "password": "Pass1234", "business_sector": "casino"})
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
+    res = client.post("/api/auth/register", json={"email": "x@example.com", "password": "correct horse battery staple", "business_sector": "casino"})
     assert res.status_code == 400
 
 

@@ -28,7 +28,7 @@ from app.main import app, validate_security_configuration
 from app.models import RateLimitBucket, User
 from app.routes import documents as documents_module
 
-PASSWORD = "Pass1234"
+PASSWORD = "correct horse battery staple"
 PDF = b"%PDF-1.4\n" + b"0" * 100
 SAMPLE = "Société Exemple Import demande un devis pour 500 kg de dattes, CIF Marseille, avant le 15/03/2027. Contact : achats@example.com"
 FRONT = "http://localhost:3000"
@@ -43,7 +43,7 @@ def setup_db():
 
 
 def registered(email="alice@example.com"):
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     res = client.post("/api/auth/register", json={"email": email, "password": PASSWORD, "business_sector": "exporter"})
     assert res.status_code == 200, res.text
     return client
@@ -94,7 +94,7 @@ def test_login_lock_is_stored_in_the_database_not_in_process_memory(monkeypatch)
     for _ in range(2):
         login(client, password="Wrong123x")
     rate_limit._rate.clear()  # what a restart or another worker would see
-    assert login(TestClient(app)).status_code == 429
+    assert login(TestClient(app, headers={"Origin": "http://localhost:3000"})).status_code == 429
     db = SessionLocal()
     try:
         keys = [row.key for row in db.query(RateLimitBucket).all()]
@@ -106,7 +106,7 @@ def test_login_lock_is_stored_in_the_database_not_in_process_memory(monkeypatch)
 def test_unknown_and_known_accounts_lock_the_same_way(monkeypatch):
     monkeypatch.setenv("LOGIN_MAX_FAILURES_PER_ACCOUNT", "2")
     registered().post("/api/auth/logout")
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     known = [login(client, password="Wrong123x").status_code for _ in range(3)]
     unknown = [login(client, email="nobody@example.com", password="Wrong123x").status_code for _ in range(3)]
     assert known == unknown == [401, 401, 429]
@@ -126,17 +126,28 @@ def test_successful_login_resets_the_account_counter(monkeypatch):
 
 def test_login_per_ip_limit_covers_many_accounts(monkeypatch):
     monkeypatch.setenv("LOGIN_MAX_FAILURES_PER_IP", "4")
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     codes = [login(client, email=f"user{i}@example.com", password="Wrong123x").status_code for i in range(5)]
     assert codes[-1] == 429
 
 
-def test_unknown_account_still_costs_a_password_hash(monkeypatch):
-    calls = []
-    original = auth_module.pwd_context.verify
-    monkeypatch.setattr(auth_module.pwd_context, "verify", lambda *a, **k: calls.append(1) or original(*a, **k))
-    assert login(TestClient(app), email="nobody@example.com").status_code == 401
-    assert calls == [1]
+def test_known_and_unknown_accounts_run_one_comparison_per_supported_scheme(monkeypatch):
+    client = registered()
+    client.cookies.clear()
+    original = auth_module._safe_verify
+
+    def measured_schemes(email):
+        calls = []
+        def observe(password, encoded_hash):
+            calls.append(auth_module.pwd_context.identify(encoded_hash))
+            return original(password, encoded_hash)
+        with monkeypatch.context() as patch:
+            patch.setattr(auth_module, "_safe_verify", observe)
+            assert login(client, email=email, password="Wrong123x").status_code == 401
+        return sorted(calls)
+
+    assert measured_schemes("alice@example.com") == ["argon2", "bcrypt"]
+    assert measured_schemes("nobody@example.com") == ["argon2", "bcrypt"]
 
 
 def test_login_timing_does_not_reveal_registered_emails():
@@ -153,16 +164,111 @@ def test_login_timing_does_not_reveal_registered_emails():
     assert unknown > known * 0.5  # before the fix: ~3 ms vs ~250 ms
 
 
+def test_new_registration_accepts_unicode_phrase_and_stores_argon2id():
+    client = TestClient(app, headers={"Origin": FRONT})
+    password = "كلمة مرور طويلة وبسيطة"
+    response = client.post("/api/auth/register", json={"email": "unicode@example.com", "password": password})
+    assert response.status_code == 200, response.text
+    assert user_row("unicode@example.com").hashed_password.startswith("$argon2id$")
+
+
+def test_registration_uses_15_to_128_unicode_code_points():
+    client = TestClient(app, headers={"Origin": FRONT})
+    short = client.post("/api/auth/register", json={"email": "short@example.com", "password": "a" * 14})
+    assert short.status_code == 400
+    unicode_password = "é" * 15
+    accepted = client.post("/api/auth/register", json={"email": "unicode15@example.com", "password": unicode_password})
+    assert accepted.status_code == 200, accepted.text
+    max_password = "😀" * 128
+    accepted_max = client.post("/api/auth/register", json={"email": "unicode128@example.com", "password": max_password})
+    assert accepted_max.status_code == 200, accepted_max.text
+    too_long = client.post("/api/auth/register", json={"email": "long@example.com", "password": "a" * 129})
+    assert too_long.status_code == 400
+
+
+def test_registration_rejects_invalid_unicode_code_points():
+    from fastapi import HTTPException
+    from app.routes.auth import validate_password
+
+    with pytest.raises(HTTPException) as error:
+        validate_password("a" * 14 + "\ud800")
+    assert error.value.status_code == 400
+
+
+def test_successful_legacy_bcrypt_login_migrates_hash_to_argon2id():
+    client = registered()
+    db = SessionLocal()
+    user = db.query(User).filter(User.email == "alice@example.com").first()
+    legacy_password = "Pass1234"  # Existing accounts keep authenticating without the new registration policy.
+    user.hashed_password = auth_module.pwd_context.hash(legacy_password, scheme="bcrypt")
+    db.commit()
+    db.close()
+    client.cookies.clear()
+
+    response = login(client, password=legacy_password)
+    assert response.status_code == 200, response.text
+    migrated = user_row().hashed_password
+    assert migrated.startswith("$argon2id$")
+    assert auth_module.pwd_context.verify(legacy_password, migrated)
+
+
+def test_legacy_bcrypt_hash_migration_is_persisted_before_mfa_challenge():
+    client = registered()
+    enable_mfa(client)
+    client.post("/api/auth/logout")
+    db = SessionLocal()
+    user = db.query(User).filter(User.email == "alice@example.com").first()
+    user.hashed_password = auth_module.pwd_context.hash("Pass1234", scheme="bcrypt")
+    db.commit()
+    db.close()
+    client.cookies.clear()
+
+    response = login(client, password="Pass1234")
+    assert response.status_code == 200
+    assert response.json().get("mfa_required") is True
+    assert user_row().hashed_password.startswith("$argon2id$")
+
+
+def test_legacy_bcrypt_rejects_passwords_at_or_over_72_bytes_instead_of_truncating():
+    client = registered()
+    db = SessionLocal()
+    user = db.query(User).filter(User.email == "alice@example.com").first()
+    user.hashed_password = auth_module.pwd_context.hash("x" * 72 + "A", scheme="bcrypt")
+    db.commit()
+    db.close()
+    client.cookies.clear()
+
+    # Both the 72-byte prefix and a longer input would otherwise authenticate as the same bcrypt value.
+    assert login(client, password="x" * 72).status_code == 401
+    assert login(client, password="x" * 72 + "B").status_code == 401
+    assert login(client, password="é" * 36).status_code == 401  # 36 code points, exactly 72 UTF-8 bytes.
+
+
+def test_legacy_bcrypt_migration_uses_utf8_byte_length_below_the_boundary():
+    client = registered()
+    db = SessionLocal()
+    user = db.query(User).filter(User.email == "alice@example.com").first()
+    password_71_bytes = "é" * 35 + "a"
+    assert len(password_71_bytes) < 72 and len(password_71_bytes.encode("utf-8")) == 71
+    user.hashed_password = auth_module.pwd_context.hash(password_71_bytes, scheme="bcrypt")
+    db.commit()
+    db.close()
+    client.cookies.clear()
+
+    assert login(client, password=password_71_bytes).status_code == 200
+    assert user_row().hashed_password.startswith("$argon2id$")
+
+
 def test_register_is_limited_per_ip(monkeypatch):
     monkeypatch.setenv("REGISTER_MAX_PER_IP_PER_HOUR", "2")
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     codes = [client.post("/api/auth/register", json={"email": f"new{i}@example.com", "password": PASSWORD}).status_code for i in range(3)]
     assert codes == [200, 200, 429]
 
 
 def test_emails_are_case_insensitive():
     registered("Mixed.Case@Example.com")
-    other = TestClient(app)
+    other = TestClient(app, headers={"Origin": "http://localhost:3000"})
     assert other.post("/api/auth/register", json={"email": "mixed.case@example.com", "password": PASSWORD}).status_code == 400
     assert login(other, email="MIXED.CASE@example.COM").status_code == 200
 
@@ -173,7 +279,7 @@ def test_mfa_codes_are_limited_per_account_across_new_challenges(monkeypatch):
     client = registered()
     secret = enable_mfa(client)
     client.post("/api/auth/logout")
-    attacker = TestClient(app)
+    attacker = TestClient(app, headers={"Origin": "http://localhost:3000"})
     failures = 0
     for _ in range(2):  # a new challenge used to give 5 fresh attempts each time
         assert login(attacker).json().get("mfa_required") is True
@@ -215,10 +321,10 @@ def test_token_confusion_and_expired_tokens_are_refused():
         "alg_none": jwt.encode({**base, "type": "access"}, None, algorithm="none"),
     }
     for name, token in cases.items():
-        probe = TestClient(app)
+        probe = TestClient(app, headers={"Origin": "http://localhost:3000"})
         probe.cookies.set("vc_token", token)
         assert probe.get("/api/dossiers").status_code == 401, name
-    valid = TestClient(app)
+    valid = TestClient(app, headers={"Origin": "http://localhost:3000"})
     valid.cookies.set("vc_token", forge(base))
     assert valid.get("/api/dossiers").status_code == 200
 
@@ -226,7 +332,7 @@ def test_token_confusion_and_expired_tokens_are_refused():
 def test_access_token_cannot_be_used_as_refresh_token():
     client = registered()
     access = client.cookies.get("vc_token")
-    probe = TestClient(app)
+    probe = TestClient(app, headers={"Origin": "http://localhost:3000"})
     probe.cookies.set("vc_refresh", access, path="/api/auth")
     assert probe.post("/api/auth/refresh").status_code == 401
 
@@ -237,7 +343,7 @@ def test_mfa_challenge_token_needs_mfa_audience():
     client.post("/api/auth/logout")
     user = user_row()
     session_style = forge({"sub": str(user.id)}, type="mfa_challenge")  # session audience
-    probe = TestClient(app)
+    probe = TestClient(app, headers={"Origin": "http://localhost:3000"})
     probe.cookies.set("vc_mfa", session_style, path="/api/auth")
     res = probe.post("/api/auth/mfa/verify", json={"code": pyotp.TOTP(secret).at(time.time() + 30)})
     assert res.status_code == 401
@@ -251,7 +357,7 @@ def test_enabling_mfa_invalidates_previously_issued_sessions():
     stolen_access = client.cookies.get("vc_token")
     enable_mfa(client)
     assert client.get("/api/dossiers").status_code == 200  # current session renewed
-    thief = TestClient(app)
+    thief = TestClient(app, headers={"Origin": "http://localhost:3000"})
     thief.cookies.set("vc_token", stolen_access)
     assert thief.get("/api/dossiers").status_code == 401
     thief.cookies.set("vc_refresh", stolen_refresh, path="/api/auth")
@@ -260,13 +366,13 @@ def test_enabling_mfa_invalidates_previously_issued_sessions():
 
 def test_logout_everywhere_invalidates_all_devices():
     laptop = registered()
-    phone = TestClient(app)
+    phone = TestClient(app, headers={"Origin": "http://localhost:3000"})
     assert login(phone).status_code == 200
     assert laptop.post("/api/auth/logout-all").status_code == 200
     assert phone.get("/api/dossiers").status_code == 401
     assert phone.post("/api/auth/refresh").status_code == 401
     assert laptop.get("/api/dossiers").status_code == 401
-    assert login(TestClient(app)).status_code == 200  # the account itself still works
+    assert login(TestClient(app, headers={"Origin": "http://localhost:3000"})).status_code == 200  # the account itself still works
 
 
 def test_role_change_invalidates_target_sessions():
@@ -278,7 +384,7 @@ def test_role_change_invalidates_target_sessions():
     bob = user_row("bob@example.com")
     assert admin.post(f"/api/admin/users/{bob.id}/toggle_admin").status_code == 200
     assert target.get("/api/dossiers").status_code == 401
-    relogged = TestClient(app)
+    relogged = TestClient(app, headers={"Origin": "http://localhost:3000"})
     assert login(relogged, email="bob@example.com").status_code == 200
     claims = jwt.decode(relogged.cookies.get("vc_token"), options={"verify_signature": False})
     assert claims["is_admin"] is True
@@ -289,14 +395,14 @@ def test_logout_revocation_survives_a_restart():
     access = client.cookies.get("vc_token")
     client.post("/api/auth/logout")
     rate_limit._rate.clear()
-    fresh = TestClient(app)  # revocation list lives in the database
+    fresh = TestClient(app, headers={"Origin": "http://localhost:3000"})  # revocation list lives in the database
     fresh.cookies.set("vc_token", access)
     assert fresh.get("/api/dossiers").status_code == 401
 
 
 # --------------------------------------------------------------------------- CORS / CSRF / headers
 def test_cors_preflight_allows_patch_for_the_frontend_only():
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://localhost:3000"})
     ok = client.options("/api/dossiers/1", headers={"Origin": FRONT, "Access-Control-Request-Method": "PATCH"})
     assert ok.status_code == 200 and "PATCH" in ok.headers["access-control-allow-methods"]
     evil = client.options("/api/dossiers/1", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "PATCH"})
@@ -325,7 +431,7 @@ def test_api_responses_are_not_cached_and_framing_is_denied():
 
 def test_hsts_in_production(monkeypatch):
     monkeypatch.setenv("ENV", "production")
-    assert "max-age=" in TestClient(app).get("/").headers["strict-transport-security"]
+    assert "max-age=" in TestClient(app, headers={"Origin": "http://localhost:3000"}).get("/").headers["strict-transport-security"]
 
 
 # --------------------------------------------------------------------------- request size

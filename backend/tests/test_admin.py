@@ -16,15 +16,15 @@ def setup_db():
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return TestClient(app, headers={"Origin": "http://localhost:3000"})
 
 def make_admin(client,email="admin@b.com"):
-    client.post("/api/auth/register",json={"email":email,"password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":email,"password":"correct horse battery staple"})
     db=SessionLocal()
     u=db.query(User).filter(User.email==email).first()
     u.is_admin=True
     db.commit();db.close()
-    client.post("/api/auth/login",data={"username":email,"password":"Pass1234"})
+    client.post("/api/auth/login",data={"username":email,"password":"correct horse battery staple"})
 
 def test_admin_list_users(client):
     make_admin(client)
@@ -39,8 +39,8 @@ def test_admin_list_automations(client):
 
 def test_admin_toggle_admin(client):
     make_admin(client)
-    with TestClient(app) as target_client:
-        target_client.post("/api/auth/register",json={"email":"user@b.com","password":"Pass1234"})
+    with TestClient(app, headers={"Origin": "http://localhost:3000"}) as target_client:
+        target_client.post("/api/auth/register",json={"email":"user@b.com","password":"correct horse battery staple"})
     db=SessionLocal()
     u=db.query(User).filter(User.email=="user@b.com").first()
     uid=u.id
@@ -52,7 +52,7 @@ def test_admin_toggle_admin(client):
     assert res.json()["is_admin"]==False
 
 def test_admin_route_forbidden_for_non_admin(client):
-    client.post("/api/auth/register",json={"email":"user@b.com","password":"Pass1234"})
+    client.post("/api/auth/register",json={"email":"user@b.com","password":"correct horse battery staple"})
     res=client.get("/api/admin/users")
     assert res.status_code==403
 

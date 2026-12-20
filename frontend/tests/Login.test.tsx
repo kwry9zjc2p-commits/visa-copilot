@@ -38,8 +38,19 @@ describe("Login page", () => {
     expect(screen.getByRole("heading", { name: "Créer un compte" })).toBeInTheDocument();
     fill("personne@example.com", "faible");
     fireEvent.click(screen.getByRole("button", { name: "Créer mon compte" }));
-    expect(screen.getByText(/doit contenir au moins 8 caractères/)).toBeInTheDocument();
+    expect(screen.getByText("Choisissez un mot de passe de 15 à 128 caractères.")).toBeInTheDocument();
     expect(screen.getByLabelText("Mot de passe")).toHaveAttribute("aria-describedby", "password-error");
+    expect(authenticate).not.toHaveBeenCalled();
+  });
+
+  it("keeps an overlong password intact and explains the registration limit", () => {
+    renderWithProviders(<Login />);
+    fireEvent.click(screen.getByRole("button", { name: "Je crée un compte" }));
+    const password = "😀".repeat(129);
+    fill("personne@example.com", password);
+    expect(screen.getByLabelText("Mot de passe")).toHaveValue(password);
+    fireEvent.click(screen.getByRole("button", { name: "Créer mon compte" }));
+    expect(screen.getByText("Choisissez un mot de passe de 15 à 128 caractères.")).toBeInTheDocument();
     expect(authenticate).not.toHaveBeenCalled();
   });
 
@@ -47,7 +58,7 @@ describe("Login page", () => {
     authenticate.mockResolvedValue({ kind: "ok" });
     renderWithProviders(<Login />);
     fireEvent.click(screen.getByRole("button", { name: "Je crée un compte" }));
-    fill("personne@example.com", "BonMotDePasse1");
+    fill("personne@example.com", "phrase de passe sans composition");
     fireEvent.click(screen.getByRole("button", { name: "Créer mon compte" }));
     const sector = screen.getByLabelText("Votre activité");
     expect(screen.getByText("Choisissez votre activité.")).toBeInTheDocument();
@@ -58,7 +69,7 @@ describe("Login page", () => {
 
     fireEvent.change(sector, { target: { value: "exporter" } });
     fireEvent.click(screen.getByRole("button", { name: "Créer mon compte" }));
-    await waitFor(() => expect(authenticate).toHaveBeenCalledWith("register", "personne@example.com", "BonMotDePasse1", "exporter"));
+    await waitFor(() => expect(authenticate).toHaveBeenCalledWith("register", "personne@example.com", "phrase de passe sans composition", "exporter"));
   });
 
   it("shows a clear message on wrong credentials (Enter submits the form)", async () => {

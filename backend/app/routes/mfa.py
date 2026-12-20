@@ -6,7 +6,7 @@ import qrcode, io, base64
 from ..database import get_db
 from ..auth import get_current_user, invalidate_sessions
 from .. import rate_limit
-from ..security import decrypt_secret, encrypt_secret, verify_totp
+from ..security import advance_totp_step, decrypt_secret, encrypt_secret, verify_totp
 
 router = APIRouter(prefix="/api/mfa", tags=["mfa"])
 
@@ -33,14 +33,15 @@ def setup(db: Session = Depends(get_db), user=Depends(get_current_user)):
 def _check(db: Session, user, code: str):
     """Verify a TOTP code; wrong codes count against the same per-account limit as the login step."""
     limit = rate_limit.mfa_account_limit()
-    if rate_limit.is_blocked(db, limit, str(user.id)):
+    if not rate_limit.consume(db, limit, str(user.id)):
         raise HTTPException(429, rate_limit.TOO_MANY)
     step = verify_totp(decrypt_secret(user.mfa_secret), code, user.mfa_last_step)
     if step is None:
-        rate_limit.record(db, limit, str(user.id))
         raise HTTPException(401, "Invalid code")
-    rate_limit.reset(db, limit, str(user.id))
-    user.mfa_last_step = step
+    if not advance_totp_step(db, user.id, step):
+        db.rollback()
+        raise HTTPException(401, "Invalid code")
+    rate_limit.reset(db, limit, str(user.id), commit=False)
 
 
 def _reissue(response: Response, db: Session, user) -> None:

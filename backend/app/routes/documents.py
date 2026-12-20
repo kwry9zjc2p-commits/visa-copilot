@@ -8,7 +8,7 @@ from datetime import timezone
 from pydantic import BaseModel
 from typing import Optional
 import unicodedata
-from sqlalchemy import func
+from sqlalchemy import func, text
 from ..database import get_db
 from ..models import User, Document, DossierDocument, ChecklistItem
 from ..auth import get_current_user
@@ -118,6 +118,24 @@ def doc_dict(doc: Document, dossier_ids: list[int]) -> dict:
     }
 
 
+def _lock_user_quota(db: Session, user_id: int) -> None:
+    """Serialize quota checks per account; SQLite needs a write lock, not FOR UPDATE."""
+    dialect = db.get_bind().dialect.name
+    if dialect == "sqlite":
+        # End the read transaction opened while authenticating, then acquire a writer lock
+        # before reading the quota so concurrent uploads cannot both pass a stale snapshot.
+        db.commit()
+        db.execute(text("BEGIN IMMEDIATE"))
+        exists = db.query(User.id).filter(User.id == user_id).first()
+    elif dialect == "postgresql":
+        exists = db.query(User.id).filter(User.id == user_id).with_for_update().first()
+    else:
+        raise RuntimeError(f"Upload quota locking is unsupported for database dialect {dialect!r}")
+    if exists is None:
+        db.rollback()
+        raise HTTPException(401, "Utilisateur invalide")
+
+
 @router.post("/upload")
 async def upload(
     file: UploadFile = File(...),
@@ -129,18 +147,20 @@ async def upload(
     ext = os.path.splitext(filename)[1].lower()
     if ext not in ALLOWED_EXT:
         raise HTTPException(400, "Extension non autorisée")
-    count, used = db.query(func.count(Document.id), func.coalesce(func.sum(Document.size), 0)).filter(Document.user_id == user.id).one()
-    if count >= MAX_DOCUMENTS_PER_USER:
-        raise HTTPException(409, "Nombre maximal de documents atteint : supprimez des documents inutiles.")
 
     content = await read_upload_limited(file)
-    if used + len(content) > MAX_STORAGE_BYTES_PER_USER:
-        raise HTTPException(409, "Espace de stockage du compte plein : supprimez des documents inutiles.")
     mime_type = magic.from_buffer(content, mime=True)
     if mime_type not in ALLOWED_MIME:
         raise HTTPException(400, "Type MIME non autorisé")
     if EXT_MIME[ext] != mime_type:
         raise HTTPException(400, "Le contenu du fichier ne correspond pas à son extension")
+
+    _lock_user_quota(db, user.id)
+    count, used = db.query(func.count(Document.id), func.coalesce(func.sum(Document.size), 0)).filter(Document.user_id == user.id).one()
+    if count >= MAX_DOCUMENTS_PER_USER:
+        raise HTTPException(409, "Nombre maximal de documents atteint : supprimez des documents inutiles.")
+    if used + len(content) > MAX_STORAGE_BYTES_PER_USER:
+        raise HTTPException(409, "Espace de stockage du compte plein : supprimez des documents inutiles.")
 
     doc_id = uuid.uuid4().hex
     path = save_file(content, doc_id, ext)
@@ -153,7 +173,15 @@ async def upload(
         storage_path=path,
     )
     db.add(doc)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            delete_file(path)
+        except OSError:
+            pass
+        raise
     db.refresh(doc)
     return doc_dict(doc, [])
 

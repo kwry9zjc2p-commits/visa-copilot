@@ -10,7 +10,7 @@ from . import models
 from .retention import purge_expired
 from .rate_limit import _rate, general_rate_limited  # noqa: F401  (_rate: reset by the tests)
 from .routes.auth import LOCAL_ENVIRONMENTS, environment
-from .security import csrf_violation
+from .security import csrf_violation, migrate_legacy_mfa_secrets
 from .routes import documents, auth, admin, mfa, automations, dossiers
 import os
 
@@ -128,6 +128,7 @@ async def lifespan(_app: FastAPI):
     validate_security_configuration()
     db = SessionLocal()
     try:
+        migrate_legacy_mfa_secrets(db)
         purge_expired(db)
     finally:
         db.close()
